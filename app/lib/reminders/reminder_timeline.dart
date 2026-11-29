@@ -275,6 +275,9 @@ class _ReminderTimelineState extends State<ReminderTimeline> {
                 key: Key('week-day-${_dayKey(day)}'),
                 onPressed: () => _openDay(day),
                 style: OutlinedButton.styleFrom(
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(10)),
+                  ),
                   padding: const EdgeInsets.symmetric(
                     vertical: 11,
                     horizontal: 5,

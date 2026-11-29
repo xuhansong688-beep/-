@@ -69,6 +69,12 @@ void main() {
       await tester.pumpAndSettle();
       final tuesday = find.byKey(const Key('week-day-2026-12-01'));
       expect(
+        tester.widget<OutlinedButton>(tuesday).style?.shape?.resolve({}),
+        const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(10)),
+        ),
+      );
+      expect(
         find.descendant(of: tuesday, matching: find.text('交报告')),
         findsOneWidget,
       );
