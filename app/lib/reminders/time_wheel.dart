@@ -9,6 +9,7 @@ class TimeWheel extends StatefulWidget {
     required this.count,
     required this.value,
     required this.onChanged,
+    super.key,
   });
 
   final String label;
