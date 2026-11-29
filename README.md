@@ -1,6 +1,6 @@
 # 日记与备忘
 
-面向个人的 Windows 和 iPhone 应用。当前开发分支包含私人账户、备忘同步、备忘通知调度和日记草稿。AI 复盘、日记通知和课表的范围见[第一版设计](docs/superpowers/specs/2026-11-29-cross-device-journal-design.md)。
+面向个人的 Windows 和 iPhone 应用。当前开发分支包含私人账户、备忘同步、备忘通知调度、日记草稿和 AI 复盘。日记通知、明日计划和课表的范围见[第一版设计](docs/superpowers/specs/2026-11-29-cross-device-journal-design.md)。
 
 还在酝酿的功能记在[产品点子清单](docs/ideas.md)。
 
@@ -20,7 +20,7 @@ $env:JOURNAL_USERNAME = 'owner'
 $env:JOURNAL_PASSWORD_HASH = & $python -c "from argon2 import PasswordHasher; from getpass import getpass; print(PasswordHasher().hash(getpass('App password: ')))"
 ```
 
-先启动 PostgreSQL，并把连接地址里的 USER、PASSWORD、端口和 DBNAME 换成实际值。下面的命令在已创建的空数据库里应用两份 SQL，不需要 psql。在同一个 PowerShell 窗口运行：
+先启动 PostgreSQL，并把连接地址里的 USER、PASSWORD、端口和 DBNAME 换成实际值。下面的命令在已创建的空数据库里应用这些 SQL，不需要 psql。在同一个 PowerShell 窗口运行：
 
 ```powershell
 @'
@@ -29,7 +29,7 @@ from pathlib import Path
 import psycopg
 
 with psycopg.connect(os.environ['JOURNAL_DATABASE_URL']) as db:
-    for name in ('001_sync.sql', '002_reminders.sql'):
+    for name in ('001_sync.sql', '002_reminders.sql', '003_reviews.sql'):
         db.execute((Path('server/migrations') / name).read_text(encoding='utf-8'))
 print('Database initialized')
 '@ | & $python -
@@ -38,7 +38,7 @@ if ($LASTEXITCODE -eq 0) {
 }
 ```
 
-出现 Database initialized 就表示表已建好。数据库初始化只需做一次，之后用同一组环境变量直接启动 Uvicorn。如果已有 001_sync.sql 创建的表，把循环中的文件列表改为只含 002_reminders.sql。 使用预置用户名和刚才输入的密码登录。Windows 本机开发地址为 `http://127.0.0.1:8000`。不同设备使用同一个 HTTPS 服务地址和私人账户。数据库连接、账户密码和签名材料通过部署环境配置。
+出现 Database initialized 就表示表已建好。数据库初始化只需做一次，之后用同一组环境变量直接启动 Uvicorn。已有前两份 SQL 创建的表时，把循环中的文件列表改为只含 `003_reviews.sql`。使用预置用户名和刚才输入的密码登录。Windows 本机开发地址为 `http://127.0.0.1:8000`。不同设备使用同一个 HTTPS 服务地址和私人账户。数据库连接、账户密码和签名材料通过部署环境配置。
 
 ```powershell
 cd app
@@ -50,9 +50,15 @@ flutter run -d windows
 
 登录后，Windows 左侧和 iPhone 底部都有「日记」和「提醒」入口。日记页的「当天提醒」可以收起，勾选和取消勾选会同步更新提醒页里的同一条事项。
 
-输入日记时会保存到本机。点「保存草稿」「写完了」或日记同步按钮可以更新另一台设备。若两端改了同一天的日记，选择要保留的版本。已经在本机打开过日记的账户，也可以在登录页用相同账户和服务地址打开本机日记。
+输入日记时会自动保存草稿。点击日记同步按钮可更新另一台设备。点「写完了」后先同步日记，再打开复盘。若两端改了同一天的日记，选择要保留的版本。已经在本机打开过日记的账户，也可以在登录页用相同账户和服务地址打开本机日记。
 
-更新到此版本后需重启后端。日记复用现有数据库表。Windows 构建时可通过 `--dart-define=DAYNOTE_DATA_DIR=目标目录` 指定本机日记缓存目录。
+更新到此版本后需重启后端。Windows 构建时可通过 `--dart-define=DAYNOTE_DATA_DIR=目标目录` 指定本机日记缓存目录。
+
+## 配置 AI 复盘
+
+后端支持 Chat Completions 兼容接口。启动后端前设置 `JOURNAL_AI_BASE_URL`（接口根地址，例如 `https://api.example.com/v1`）、`JOURNAL_AI_MODEL` 和 `JOURNAL_AI_API_KEY`。密钥由服务端环境读取。回环地址上的本地模型可以省略密钥。
+
+首次复盘会显示配置的服务地址，明确同意后才发送这篇日记、同日提醒和复盘对话。可以在复盘页撤回授权。未配置 AI 或模型回复失败时，已经保存的日记仍可继续编辑。
 
 ## iPhone 备忘提醒
 

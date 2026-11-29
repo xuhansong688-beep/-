@@ -71,6 +71,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: JournalPage(store: store)));
     await tester.enterText(find.widgetWithText(TextField, '日记正文'), '今天完成了报告。');
     await tester.pump();
+    expect(find.text('保存草稿'), findsNothing);
     expect(store.entry(day)?.text, '今天完成了报告。');
     expect(store.entry(day)?.finished, false);
     await tester.tap(find.text('写完了'));

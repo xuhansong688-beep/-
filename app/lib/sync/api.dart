@@ -102,6 +102,41 @@ class DaynoteClient {
     List<Map<String, Object?>> mutations,
   ) => _post('/v1/sync', {'cursor': cursor, 'mutations': mutations});
 
+  Future<Map<String, dynamic>> reviewSettings() =>
+      _jsonRequest('GET', '/v1/review-settings');
+
+  Future<Map<String, dynamic>> setReviewSettings(
+    String provider,
+    String tone, {
+    required bool consent,
+  }) => _jsonRequest(
+    'PUT',
+    '/v1/review-settings',
+    body: {'provider': provider, 'consent': consent, 'tone': tone},
+  );
+
+  Future<Map<String, dynamic>> startReview(
+    String journalId,
+    String tone,
+    String operationId,
+  ) => _jsonRequest(
+    'POST',
+    '/v1/reviews',
+    timeout: const Duration(seconds: 45),
+    body: {'journal_id': journalId, 'tone': tone, 'operation_id': operationId},
+  );
+
+  Future<Map<String, dynamic>> sendReviewMessage(
+    String reviewId,
+    String text,
+    String operationId,
+  ) => _jsonRequest(
+    'POST',
+    '/v1/reviews/${Uri.encodeComponent(reviewId)}/messages',
+    timeout: const Duration(seconds: 45),
+    body: {'text': text, 'operation_id': operationId},
+  );
+
   Future<void> saveMemo({
     required String title,
     required String timeZone,
@@ -210,15 +245,21 @@ class DaynoteClient {
     _seenVersions[id] = version;
   }
 
-  Future<Map<String, dynamic>> _post(
-    String path,
-    Map<String, Object?> body,
-  ) async {
+  Future<Map<String, dynamic>> _post(String path, Map<String, Object?> body) =>
+      _jsonRequest('POST', path, body: body);
+
+  Future<Map<String, dynamic>> _jsonRequest(
+    String method,
+    String path, {
+    Map<String, Object?>? body,
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
     final response = await _request(
-      'POST',
+      method,
       path,
       body: body,
       expectedStatus: 200,
+      timeout: timeout,
     );
     try {
       return jsonDecode(utf8.decode(response.bodyBytes))
@@ -233,6 +274,7 @@ class DaynoteClient {
     String path, {
     Map<String, Object?>? body,
     required int expectedStatus,
+    Duration timeout = const Duration(seconds: 12),
   }) async {
     try {
       final request = http.Request(method, endpoint.resolve(path))
@@ -242,8 +284,7 @@ class DaynoteClient {
         request.headers['content-type'] = 'application/json; charset=utf-8';
       }
       if (_token != null) request.headers['authorization'] = 'Bearer $_token';
-      final response = await _send(request)
-          .timeout(const Duration(seconds: 12));
+      final response = await _send(request).timeout(timeout);
       if (response.statusCode == 401) {
         throw const DaynoteException('账户、密码或登录状态无效。');
       }

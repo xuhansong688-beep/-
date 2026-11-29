@@ -11,7 +11,7 @@ from psycopg.conninfo import make_conninfo
 
 
 @pytest.fixture
-def app_client():
+def app_client(request):
     from journal.main import Settings, create_app
 
     database_url = os.environ["JOURNAL_TEST_DATABASE_URL"]
@@ -24,7 +24,8 @@ def app_client():
                 for migration in sorted((Path(__file__).parents[1] / "migrations").glob("*.sql")):
                     connection.execute(migration.read_text(encoding="utf-8"))
             settings = Settings(test_url, "owner", PasswordHasher().hash("test password"))
-            with TestClient(create_app(settings)) as client:
+            app = create_app(settings, review_model=request.param) if hasattr(request, "param") else create_app(settings)
+            with TestClient(app) as client:
                 yield client
         finally:
             admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))

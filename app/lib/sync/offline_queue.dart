@@ -56,6 +56,9 @@ class JournalStore {
 
   final Database _db;
 
+  static String recordId(String day) =>
+      const Uuid().v5(Namespace.url.value, 'daynote:journal:$day');
+
   static File fileFor(Uri endpoint, String username) {
     const configured = String.fromEnvironment('DAYNOTE_DATA_DIR');
     final separator = Platform.pathSeparator;
@@ -87,10 +90,7 @@ class JournalStore {
     ))
       {
         'operation_id': row['operation_id'],
-        'record_id': const Uuid().v5(
-          Namespace.url.value,
-          'daynote:journal:${row['day']}',
-        ),
+        'record_id': recordId(row['day'] as String),
         'kind': 'journal',
         'base_version': row['version'],
         'payload': _fromRow(row).payload,

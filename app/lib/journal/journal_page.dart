@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../review/review_page.dart';
 import '../sync/api.dart';
 import '../sync/offline_queue.dart';
 
@@ -95,9 +96,30 @@ class _JournalPageState extends State<JournalPage> {
     });
   }
 
-  void _save({required bool finished}) {
-    setState(() => widget.store.save(_day, _editor.text, finished: finished));
-    unawaited(_sync());
+  Future<void> _finish() async {
+    final day = _day;
+    final client = widget.client;
+    setState(() {
+      widget.store.save(day, _editor.text, finished: true);
+      if (client == null) _error = '日记已保存到本机，联网登录后可以打开复盘。';
+    });
+    if (client == null) return;
+    await _sync();
+    if (!mounted) return;
+    final entry = widget.store.entry(day);
+    if (entry == null ||
+        entry.operationId != null ||
+        entry.other != null ||
+        !entry.finished ||
+        _error != null) {
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            ReviewPage(client: client, journalId: JournalStore.recordId(day)),
+      ),
+    );
   }
 
   void _resolve({required bool keepLocal}) {
@@ -120,12 +142,10 @@ class _JournalPageState extends State<JournalPage> {
     final status = other != null
         ? '需要选择一个版本'
         : entry == null
-        ? '今天从这里开始'
-        : entry.operationId != null
-        ? '已保存到本机，等待同步'
+        ? '尚无日记'
         : entry.finished
-        ? '已写完'
-        : '草稿已同步';
+        ? (entry.operationId == null ? '已写完' : '已写完，等待同步')
+        : (entry.operationId == null ? '草稿已同步' : '已自动保存到本机');
 
     return Scaffold(
       appBar: widget.embedded
@@ -198,23 +218,18 @@ class _JournalPageState extends State<JournalPage> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton(
-                      onPressed: _syncing || entry == null
-                          ? null
-                          : () => _save(finished: false),
-                      child: const Text('保存草稿'),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton(
+                    onPressed: _syncing || _editor.text.trim().isEmpty
+                        ? null
+                        : _finish,
+                    child: Text(
+                      entry?.finished == true && widget.client != null
+                          ? '打开复盘'
+                          : '写完了',
                     ),
-                    FilledButton(
-                      onPressed: _syncing || _editor.text.trim().isEmpty
-                          ? null
-                          : () => _save(finished: true),
-                      child: const Text('写完了'),
-                    ),
-                  ],
+                  ),
                 ),
               ],
             ],
