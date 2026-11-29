@@ -420,8 +420,12 @@ class _MemoEditorState extends State<MemoEditor> {
   late final TextEditingController _title = TextEditingController(
     text: widget.memo?.title,
   );
-  late DateTime? _date = widget.memo?.dueAt?.toLocal();
-  late TimeOfDay? _time = _date == null ? null : TimeOfDay.fromDateTime(_date!);
+  late DateTime? _date = widget.memo?.dueAt?.toLocal() ?? widget.suggestedDate;
+  late TimeOfDay? _time = _date == null
+      ? null
+      : widget.memo?.dueAt != null
+      ? TimeOfDay.fromDateTime(_date!)
+      : _suggestedTime(_date!);
 
   @override
   void dispose() {

@@ -37,7 +37,14 @@ void main() {
       );
       expect(find.byKey(const Key('timeline-plan-late')), findsOneWidget);
       expect(find.byKey(const Key('timeline-done-late')), findsNothing);
-      expect(find.textContaining('16:12'), findsOneWidget);
+      expect(find.text('计划 14:00 · 完成 12月1日 16:12'), findsOneWidget);
+      expect(find.text('计划 08:00 · 完成 10:00'), findsOneWidget);
+      final tick = find.byKey(const Key('timeline-hour-09'));
+      final anchor = find.byKey(const Key('timeline-plan-active-anchor'));
+      expect(
+        tester.getCenter(anchor).dy,
+        closeTo(tester.getCenter(tick).dy, 1),
+      );
 
       await tester.drag(
         find.byKey(const Key('timeline-swipe')),
@@ -46,33 +53,68 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('timeline-plan-late')), findsNothing);
       expect(find.byKey(const Key('timeline-done-late')), findsOneWidget);
-      expect(find.text('16:12'), findsOneWidget);
+      expect(find.text('计划 11月30日 14:00 · 完成 16:12'), findsOneWidget);
     },
   );
 
-  testWidgets('zooms out to a week and opens a selected day for review', (
+  testWidgets(
+    'shows reminder names and completion in weekly timeline previews',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await showTimeline(tester, monday, [late]);
+      await tester.tap(find.byTooltip('查看一周'));
+      await tester.pumpAndSettle();
+      final tuesday = find.byKey(const Key('week-day-2026-12-01'));
+      expect(
+        find.descendant(of: tuesday, matching: find.text('交报告')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: tuesday, matching: find.byIcon(Icons.check_circle)),
+        findsOneWidget,
+      );
+      await tester.tap(tuesday);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('timeline-done-late')), findsOneWidget);
+      expect(find.text('回顾这一天'), findsNothing);
+    },
+  );
+
+  testWidgets('the add button comes after 24:00 and passes the selected day', (
     tester,
   ) async {
-    await showTimeline(tester, monday, [late]);
-    await tester.tap(find.byTooltip('查看一周'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('week-day-2026-12-01')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('timeline-done-late')), findsOneWidget);
-    await tester.tap(find.text('回顾这一天'));
-    await tester.pumpAndSettle();
-    expect(find.text('已完成 1 项'), findsOneWidget);
+    DateTime? requestedDay;
+    await showTimeline(
+      tester,
+      monday,
+      [],
+      onCreate: (day) => requestedDay = day,
+    );
+    final add = find.text('新建备忘');
+    final end = find.byKey(const Key('timeline-hour-24'));
+    await tester.scrollUntilVisible(add, 300);
+    expect(tester.getTopLeft(add).dy, greaterThan(tester.getTopLeft(end).dy));
+    await tester.tap(add);
+    expect(requestedDay, monday);
   });
 }
 
 Future<void> showTimeline(
   WidgetTester tester,
   DateTime initialDay,
-  List<Memo> memos,
-) => tester.pumpWidget(
+  List<Memo> memos, {
+  ValueChanged<DateTime>? onCreate,
+}) => tester.pumpWidget(
   MaterialApp(
     home: Scaffold(
-      body: ReminderTimeline(memos: memos, initialDay: initialDay),
+      body: ReminderTimeline(
+        memos: memos,
+        initialDay: initialDay,
+        onCreate: onCreate,
+      ),
     ),
   ),
 );

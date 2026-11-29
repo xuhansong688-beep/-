@@ -5,6 +5,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets(
+    'adding from a selected timeline day prefills the reminder date',
+    (tester) async {
+      final requested = DateTime(2027, 1, 3);
+      MemoDraft? saved;
+      await openEditor(
+        tester,
+        null,
+        (draft) => saved = draft,
+        suggestedDate: requested,
+      );
+      await tester.enterText(find.widgetWithText(TextField, '要记住的事'), '交报告');
+      wheel(tester, 'memo-reminder-hour').jumpToItem(15);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(saved?.dueAt, DateTime(2027, 1, 3, 15));
+    },
+  );
+
   testWidgets('edits the exact minute without changing the date', (
     tester,
   ) async {
@@ -98,8 +118,9 @@ FixedExtentScrollController wheel(WidgetTester tester, String key) =>
 Future<void> openEditor(
   WidgetTester tester,
   Memo? memo,
-  ValueChanged<MemoDraft?> onSaved,
-) async {
+  ValueChanged<MemoDraft?> onSaved, {
+  DateTime? suggestedDate,
+}) async {
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
@@ -108,7 +129,7 @@ Future<void> openEditor(
             onPressed: () async => onSaved(
               await showDialog<MemoDraft>(
                 context: context,
-                builder: (_) => MemoEditor(memo),
+                builder: (_) => MemoEditor(memo, suggestedDate: suggestedDate),
               ),
             ),
             child: const Text('打开'),
