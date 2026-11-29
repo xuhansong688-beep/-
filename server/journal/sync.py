@@ -1,13 +1,13 @@
-from datetime import UTC
+from datetime import UTC, date
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import psycopg
 from fastapi import APIRouter, Header, HTTPException
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .auth import require_session
 from .reminders import update_schedule
@@ -16,6 +16,8 @@ PAGE_SIZE = 100
 
 
 class Memo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str = Field(min_length=1, max_length=1000)
     due_at: AwareDatetime | None = None
     time_zone: str = Field(min_length=1, max_length=64)
@@ -38,18 +40,40 @@ class Memo(BaseModel):
         return value
 
 
+class JournalEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    date: date
+    text: str = Field(max_length=100_000)
+    status: Literal["draft", "finished"]
+
+    @model_validator(mode="after")
+    def validate_finished_entry(self):
+        if self.status == "finished" and not self.text.strip():
+            raise ValueError("A finished journal entry cannot be empty")
+        return self
+
+
 class Mutation(BaseModel):
     operation_id: UUID
     record_id: UUID
-    kind: Literal["memo"]
+    kind: Literal["memo", "journal"]
     base_version: int = Field(ge=0, lt=2**63 - 1)
-    payload: Memo | None = None
+    payload: Memo | JournalEntry | None = None
     delete: bool = False
 
     @model_validator(mode="after")
     def validate_payload(self):
         if self.delete == (self.payload is not None):
             raise ValueError("Provide a payload for edits and omit it for deletion")
+        if self.kind == "journal":
+            if not isinstance(self.payload, JournalEntry):
+                raise ValueError("Provide the journal date, text and status")
+            day_id = uuid5(NAMESPACE_URL, f"daynote:journal:{self.payload.date.isoformat()}")
+            if self.record_id != day_id:
+                raise ValueError("Journal record ID must match its date")
+        elif isinstance(self.payload, JournalEntry):
+            raise ValueError("Use the journal type for journal entries")
         return self
 
 
@@ -74,12 +98,19 @@ def _apply(connection, mutation: Mutation) -> dict:
     ).fetchone()
     version = current["version"] if current else 0
     result = {"operation_id": str(mutation.operation_id)}
-    if version != mutation.base_version or (current and current["deleted"]) or (not current and mutation.delete):
+    incompatible = current and (current["deleted"] or current["kind"] != mutation.kind)
+    if version != mutation.base_version or incompatible or (not current and mutation.delete):
         result.update(status="conflict", record=current)
+        if mutation.kind == "journal":
+            result["candidate"] = {
+                "record_id": str(mutation.record_id), "kind": mutation.kind, "version": mutation.base_version,
+                "deleted": False, "payload": submitted["payload"],
+            }
     else:
         payload = mutation.payload.model_dump(mode="json") if mutation.payload else None
-        if mutation.payload and mutation.payload.due_at:
-            payload["due_at"] = mutation.payload.due_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        memo = mutation.payload if isinstance(mutation.payload, Memo) else None
+        if memo and memo.due_at:
+            payload["due_at"] = memo.due_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
         record = {
             "record_id": str(mutation.record_id), "kind": mutation.kind, "version": version + 1,
             "deleted": mutation.delete, "payload": payload,
@@ -92,8 +123,9 @@ def _apply(connection, mutation: Mutation) -> dict:
             (mutation.record_id, mutation.kind, version + 1, mutation.delete, Jsonb(payload)),
         )
         connection.execute("INSERT INTO journal_changes (value) VALUES (%s)", (Jsonb(record),))
-        due = mutation.payload.due_at if mutation.payload and mutation.payload.status == "active" else None
-        update_schedule(connection, mutation.kind, mutation.record_id, due)
+        if mutation.kind == "memo":
+            due = memo.due_at if memo and memo.status == "active" else None
+            update_schedule(connection, mutation.kind, mutation.record_id, due)
         result.update(status="applied", record=record)
 
     connection.execute(

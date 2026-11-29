@@ -1,0 +1,209 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../sync/api.dart';
+import '../sync/offline_queue.dart';
+
+class JournalPage extends StatefulWidget {
+  const JournalPage({required this.store, this.client, super.key});
+
+  final JournalStore store;
+  final DaynoteClient? client;
+
+  @override
+  State<JournalPage> createState() => _JournalPageState();
+}
+
+class _JournalPageState extends State<JournalPage> {
+  DateTime _date = DateUtils.dateOnly(DateTime.now());
+  late final TextEditingController _editor;
+  bool _syncing = false;
+  String? _error;
+
+  String get _day =>
+      DateUtils.dateOnly(_date).toIso8601String().split('T').first;
+
+  @override
+  void initState() {
+    super.initState();
+    _editor = TextEditingController(text: widget.store.entry(_day)?.text);
+    if (widget.client != null) unawaited(_sync());
+  }
+
+  @override
+  void dispose() {
+    _editor.dispose();
+    widget.store.close();
+    super.dispose();
+  }
+
+  Future<void> _sync() async {
+    final client = widget.client;
+    if (client == null || _syncing) return;
+    setState(() {
+      _syncing = true;
+      _error = null;
+    });
+    try {
+      var more = true;
+      while (more) {
+        final pending = widget.store.pending;
+        final result = await client.syncRecords(widget.store.cursor, pending);
+        if (!mounted) return;
+        widget.store.applyPage(
+          cursor: result['cursor'] as int,
+          changes: (result['changes'] as List).cast<Map<String, Object?>>(),
+          results: (result['results'] as List).cast<Map<String, Object?>>(),
+        );
+        more = result['has_more'] == true || pending.length == 100;
+      }
+      final updated = widget.store.entry(_day)?.text ?? '';
+      if (_editor.text != updated) _editor.text = updated;
+    } on DaynoteException catch (error) {
+      if (mounted) _error = '日记保存在本机。同步失败：${error.message}';
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _chooseDate() async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _date,
+      firstDate: DateTime(1970),
+      lastDate: DateUtils.dateOnly(DateTime.now()),
+      cancelText: '取消',
+      confirmText: '确定',
+    );
+    if (!mounted || date == null) return;
+    setState(() {
+      _date = date;
+      _editor.text = widget.store.entry(_day)?.text ?? '';
+    });
+  }
+
+  void _save({required bool finished}) {
+    setState(() => widget.store.save(_day, _editor.text, finished: finished));
+    unawaited(_sync());
+  }
+
+  void _resolve({required bool keepLocal}) {
+    setState(() {
+      widget.store.resolve(_day, keepLocal: keepLocal);
+      _editor.text = widget.store.entry(_day)?.text ?? '';
+    });
+    unawaited(_sync());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = widget.store.entry(_day);
+    final other = entry?.other;
+    final theme = Theme.of(context);
+    final date = MaterialLocalizations.of(context).formatFullDate(_date);
+    final status = other != null
+        ? '需要选择一个版本'
+        : entry == null
+        ? '今天从这里开始'
+        : entry.operationId != null
+        ? '已保存到本机，等待同步'
+        : entry.finished
+        ? '已写完'
+        : '草稿已同步';
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('日记'),
+        actions: [
+          if (widget.client != null)
+            IconButton(
+              icon: const Icon(Icons.sync),
+              tooltip: '同步日记',
+              onPressed: _syncing ? null : _sync,
+            ),
+        ],
+      ),
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 40),
+            children: [
+              OutlinedButton.icon(
+                onPressed: _syncing ? null : _chooseDate,
+                icon: const Icon(Icons.calendar_today_outlined),
+                label: Text(date),
+              ),
+              const SizedBox(height: 12),
+              Text(status, style: theme.textTheme.labelLarge),
+              if (_syncing) const LinearProgressIndicator(),
+              if (_error case final error?)
+                Text(error, style: TextStyle(color: theme.colorScheme.error)),
+              const SizedBox(height: 18),
+              if (other != null) ...[
+                _version('本机的版本', entry!, () => _resolve(keepLocal: true)),
+                const SizedBox(height: 12),
+                _version('另一台设备的版本', other, () => _resolve(keepLocal: false)),
+              ] else ...[
+                TextField(
+                  controller: _editor,
+                  readOnly: _syncing,
+                  minLines: 10,
+                  maxLines: 18,
+                  maxLength: 100000,
+                  decoration: const InputDecoration(
+                    labelText: '日记正文',
+                    alignLabelWithHint: true,
+                  ),
+                  onChanged: (value) => setState(
+                    () => widget.store.save(_day, value, finished: false),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton(
+                      onPressed: _syncing || entry == null
+                          ? null
+                          : () => _save(finished: false),
+                      child: const Text('保存草稿'),
+                    ),
+                    FilledButton(
+                      onPressed: _syncing || _editor.text.trim().isEmpty
+                          ? null
+                          : () => _save(finished: true),
+                      child: const Text('写完了'),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _version(String label, JournalEntry entry, VoidCallback choose) =>
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              SelectableText(entry.text.isEmpty ? '空白草稿' : entry.text),
+              TextButton(
+                onPressed: _syncing ? null : choose,
+                child: const Text('保留这一版'),
+              ),
+            ],
+          ),
+        ),
+      );
+}

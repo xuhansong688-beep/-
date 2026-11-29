@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import psycopg
 import pytest
@@ -103,3 +103,31 @@ def test_deleted_memo_stays_deleted_for_other_clients(app_client):
     assert pulled["changes"][0]["record_id"] == first["record_id"]
     assert pulled["changes"][0]["deleted"] is True
     assert pulled["changes"][0]["payload"] is None
+
+
+def test_concurrent_journal_edits_keep_both_versions(app_client):
+    windows, iphone = login(app_client), login(app_client)
+    day = "2026-11-29"
+    record_id = str(uuid5(NAMESPACE_URL, f"daynote:journal:{day}"))
+
+    def edit(text, version, status="draft"):
+        return {
+            "operation_id": str(uuid4()), "record_id": record_id, "kind": "journal",
+            "base_version": version, "payload": {"date": day, "text": text, "status": status},
+        }
+
+    first = sync(app_client, windows, mutations=[edit("第一版", 0)])
+    synced = sync(app_client, iphone)
+    assert synced["changes"][0]["payload"]["text"] == "第一版"
+    windows_edit = sync(app_client, windows, first["cursor"], [edit("电脑版本", 1)])
+    phone_edit = edit("手机版本", 1)
+    conflict = sync(app_client, iphone, synced["cursor"], [phone_edit])["results"][0]
+    assert conflict["status"] == "conflict"
+    assert conflict["record"]["payload"]["text"] == "电脑版本"
+    assert conflict["candidate"]["payload"]["text"] == "手机版本"
+    assert sync(app_client, iphone, mutations=[phone_edit])["results"] == [conflict]
+
+    sync(app_client, iphone, mutations=[edit("手机版本", 2, "finished")])
+    resolved = sync(app_client, windows, windows_edit["cursor"])["changes"][0]
+    assert resolved["version"] == 3
+    assert resolved["payload"] == {"date": day, "text": "手机版本", "status": "finished"}

@@ -1,6 +1,6 @@
 # 日记与备忘
 
-面向个人的 Windows 和 iPhone 应用。当前开发分支包含私人账户、备忘同步和备忘通知的调度。日记、AI 复盘和课表的范围见[第一版设计](docs/superpowers/specs/2026-11-29-cross-device-journal-design.md)。
+面向个人的 Windows 和 iPhone 应用。当前开发分支包含私人账户、备忘同步、备忘通知调度和日记草稿。AI 复盘、日记通知和课表的范围见[第一版设计](docs/superpowers/specs/2026-11-29-cross-device-journal-design.md)。
 
 ## 本地开发
 
@@ -43,6 +43,12 @@ cd app
 flutter pub get
 flutter run -d windows
 ```
+
+## 日记草稿
+
+登录后点击「日记」即可编辑，输入时会保存到本机。点「保存草稿」「写完了」或右上角同步按钮可以更新另一台设备。若两端改了同一天的日记，选择要保留的版本。已经在本机打开过日记的账户，也可以在登录页用相同账户和服务地址打开本机日记。
+
+更新到此版本后需重启后端。日记复用现有数据库表。Windows 构建时可通过 `--dart-define=DAYNOTE_DATA_DIR=目标目录` 指定本机日记缓存目录。
 
 ## iPhone 备忘提醒
 

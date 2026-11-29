@@ -27,9 +27,10 @@ class Memo {
 }
 
 class DaynoteException implements Exception {
-  const DaynoteException(this.message);
+  const DaynoteException(this.message, {this.status});
 
   final String message;
+  final int? status;
 
   @override
   String toString() => message;
@@ -84,6 +85,11 @@ class DaynoteClient {
   }
 
   Future<void> refresh() => _sync();
+
+  Future<Map<String, dynamic>> syncRecords(
+    int cursor,
+    List<Map<String, Object?>> mutations,
+  ) => _post('/v1/sync', {'cursor': cursor, 'mutations': mutations});
 
   Future<void> saveMemo({
     required String title,
@@ -144,10 +150,13 @@ class DaynoteClient {
     var conflict = false;
     while (hasMore) {
       final pending = _pending;
-      final response = await _post('/v1/sync', {
-        'cursor': _cursor,
-        'mutations': [?pending],
-      });
+      final Map<String, dynamic> response;
+      try {
+        response = await syncRecords(_cursor, [?pending]);
+      } on DaynoteException catch (error) {
+        if (error.status == 422 || error.status == 409) _pending = null;
+        rethrow;
+      }
       for (final change
           in (response['changes'] as List).cast<Map<String, dynamic>>()) {
         _applyRecord(change);
@@ -219,11 +228,10 @@ class DaynoteClient {
         throw const DaynoteException('账户、密码或登录状态无效。');
       }
       if (response.statusCode != expectedStatus) {
-        if (path == '/v1/sync' &&
-            (response.statusCode == 422 || response.statusCode == 409)) {
-          _pending = null;
-        }
-        throw DaynoteException('服务未接受请求（${response.statusCode}）。');
+        throw DaynoteException(
+          '服务未接受请求（${response.statusCode}）。',
+          status: response.statusCode,
+        );
       }
       return response;
     } on TimeoutException {

@@ -5,7 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../journal/journal_page.dart';
 import '../sync/api.dart';
+import '../sync/offline_queue.dart';
 import 'reminder_settings.dart';
 
 class MemoPage extends StatefulWidget {
@@ -22,7 +24,7 @@ class _MemoPageState extends State<MemoPage> {
       defaultValue: 'http://127.0.0.1:8000',
     ),
   );
-  final _username = TextEditingController();
+  final _username = TextEditingController(text: 'owner');
   final _password = TextEditingController();
   final _settings = ReminderSettings();
   final _isIphone = defaultTargetPlatform == TargetPlatform.iOS;
@@ -102,6 +104,32 @@ class _MemoPageState extends State<MemoPage> {
     });
   }
 
+  Future<void> _openJournal() async {
+    final client = _client;
+    final endpoint = client?.endpoint ?? Uri.tryParse(_endpoint.text.trim());
+    if (endpoint == null ||
+        !endpoint.hasAuthority ||
+        (endpoint.scheme != 'https' && endpoint.scheme != 'http')) {
+      throw const DaynoteException('请输入已登录过的服务地址。');
+    }
+    final file = JournalStore.fileFor(endpoint, _username.text.trim());
+    if (client == null && !file.existsSync()) {
+      throw const DaynoteException('此账户还没有本机日记。请先联网登录并打开日记。');
+    }
+    final JournalStore store;
+    try {
+      file.parent.createSync(recursive: true);
+      store = JournalStore(file.path);
+    } on Exception {
+      throw const DaynoteException('无法打开本机日记文件，请检查存储位置。');
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => JournalPage(store: store, client: client),
+      ),
+    );
+  }
+
   Future<void> _enablePush({required bool prompt}) async {
     final client = _client;
     if (client == null) return;
@@ -178,6 +206,12 @@ class _MemoPageState extends State<MemoPage> {
         title: const Text('日记与备忘'),
         actions: [
           if (client != null)
+            TextButton.icon(
+              onPressed: _busy ? null : () => _run(_openJournal),
+              icon: const Icon(Icons.book_outlined),
+              label: const Text('日记'),
+            ),
+          if (client != null)
             IconButton(
               tooltip: '同步备忘',
               icon: const Icon(Icons.sync),
@@ -249,6 +283,10 @@ class _MemoPageState extends State<MemoPage> {
     FilledButton(
       onPressed: _busy ? null : () => _run(_signIn),
       child: const Text('登录'),
+    ),
+    TextButton(
+      onPressed: _busy ? null : () => _run(_openJournal),
+      child: const Text('打开本机日记'),
     ),
   ];
 
