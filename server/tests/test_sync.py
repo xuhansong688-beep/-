@@ -1,4 +1,5 @@
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -132,3 +133,27 @@ def test_concurrent_journal_edits_keep_both_versions(app_client):
     resolved = sync(app_client, windows, windows_edit["cursor"])["changes"][0]
     assert resolved["version"] == 3
     assert resolved["payload"] == {"date": day, "text": "手机版本", "status": "finished"}
+
+
+def test_completion_timestamp_is_stable_until_reopened(app_client):
+    headers = login(app_client)
+    pending = memo()
+    record_id = pending["record_id"]
+    sync(app_client, headers, mutations=[pending])
+    completed = memo(record_id, 1)
+    completed["payload"]["status"] = "completed"
+    start = datetime.now(UTC) - timedelta(seconds=1)
+    result = sync(app_client, headers, mutations=[completed])["results"][0]
+    payload = result["record"]["payload"]
+    timestamp = payload["completed_at"]
+    assert start < datetime.fromisoformat(timestamp) <= datetime.now(UTC)
+    assert payload["due_at"] == "2026-11-30T14:00:00Z"
+    assert sync(app_client, headers, mutations=[completed])["results"] == [result]
+
+    renamed = memo(record_id, 2, "修改标题")
+    renamed["payload"]["status"] = "completed"
+    sync(app_client, headers, mutations=[renamed])
+    latest = sync(app_client, login(app_client))["changes"][-1]["payload"]
+    assert latest["completed_at"] == timestamp
+    restored = sync(app_client, headers, mutations=[memo(record_id, 3)])["results"][0]["record"]["payload"]
+    assert restored.get("completed_at") is None

@@ -10,6 +10,7 @@ import '../sync/api.dart';
 import '../sync/offline_queue.dart';
 import '../workspace_navigation.dart';
 import 'reminder_settings.dart';
+import 'reminder_timeline.dart';
 
 class MemoPage extends StatefulWidget {
   const MemoPage({super.key});
@@ -264,7 +265,7 @@ class _MemoPageState extends State<MemoPage> {
                                   ? null
                                   : _setCompleted,
                             ),
-                      reminders: _centeredList(760, _memoList(context, client)),
+                      reminders: _reminderTimeline(client),
                     ),
                   ),
                 ],
@@ -330,24 +331,14 @@ class _MemoPageState extends State<MemoPage> {
     ),
   ];
 
-  List<Widget> _memoList(BuildContext context, DaynoteClient client) {
-    final editDisabled = _busy || client.hasPendingEdit;
-    return [
-      Wrap(
-        spacing: 20,
-        runSpacing: 12,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text('提醒', style: Theme.of(context).textTheme.headlineMedium),
-          FilledButton.icon(
-            onPressed: editDisabled ? null : () => _edit(client),
-            icon: const Icon(Icons.add),
-            label: const Text('新建备忘'),
-          ),
-        ],
-      ),
-      const SizedBox(height: 18),
+  Widget _reminderTimeline(DaynoteClient client) => ReminderTimeline(
+    memos: client.memos,
+    canEdit: !_busy && !client.hasPendingEdit,
+    onCreate: (day) => _edit(client, suggestedDate: day),
+    onEdit: (memo) => _edit(client, memo: memo),
+    onDelete: (memo) => _confirmDelete(client, memo),
+    onToggle: _setCompleted,
+    controls: [
       if (_isIphone && !_pushReady)
         TextButton(
           onPressed: _busy ? null : () => _run(() => _enablePush(prompt: true)),
@@ -358,49 +349,17 @@ class _MemoPageState extends State<MemoPage> {
           onPressed: _busy ? null : () => _run(client.retryEdit),
           child: const Text('重试同步修改'),
         ),
-      if (client.memos.isEmpty)
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 28),
-          child: Text('暂无备忘'),
-        ),
-      for (final memo in client.memos)
-        Card(
-          child: ListTile(
-            leading: Semantics(
-              label: '${memo.title}的完成状态',
-              child: Checkbox(
-                value: memo.isCompleted,
-                onChanged: editDisabled
-                    ? null
-                    : (value) => _setCompleted(memo, value == true),
-              ),
-            ),
-            title: Text(
-              memo.title,
-              style: memo.isCompleted
-                  ? const TextStyle(decoration: TextDecoration.lineThrough)
-                  : null,
-            ),
-            subtitle: Text(
-              memo.dueAt == null ? '未设置时间' : _formatDate(context, memo.dueAt!),
-            ),
-            onTap: editDisabled ? null : () => _edit(client, memo),
-            trailing: IconButton(
-              tooltip: '删除备忘',
-              icon: const Icon(Icons.delete_outline),
-              onPressed: editDisabled
-                  ? null
-                  : () => _confirmDelete(client, memo),
-            ),
-          ),
-        ),
-    ];
-  }
+    ],
+  );
 
-  Future<void> _edit(DaynoteClient client, [Memo? memo]) async {
+  Future<void> _edit(
+    DaynoteClient client, {
+    Memo? memo,
+    DateTime? suggestedDate,
+  }) async {
     final draft = await showDialog<MemoDraft>(
       context: context,
-      builder: (context) => MemoEditor(memo),
+      builder: (context) => MemoEditor(memo, suggestedDate: suggestedDate),
     );
     if (draft == null || !mounted) return;
     await _run(
@@ -448,9 +407,10 @@ class MemoDraft {
 }
 
 class MemoEditor extends StatefulWidget {
-  const MemoEditor(this.memo, {super.key});
+  const MemoEditor(this.memo, {this.suggestedDate, super.key});
 
   final Memo? memo;
+  final DateTime? suggestedDate;
 
   @override
   State<MemoEditor> createState() => _MemoEditorState();
@@ -472,7 +432,7 @@ class _MemoEditorState extends State<MemoEditor> {
   Future<void> _selectDate() async {
     final first = DateTime(1970);
     final last = DateTime(2100, 12, 31);
-    final initial = _date ?? DateTime.now();
+    final initial = _date ?? widget.suggestedDate ?? DateTime.now();
     final date = await showDatePicker(
       context: context,
       initialDate: initial.isBefore(first)

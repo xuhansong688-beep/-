@@ -12,6 +12,7 @@ class Memo {
     this.dueAt,
     this.timeZone, {
     this.status = 'active',
+    this.completedAt,
   });
 
   final String id;
@@ -20,12 +21,14 @@ class Memo {
   final DateTime? dueAt;
   final String timeZone;
   final String status;
+  final DateTime? completedAt;
 
   bool get isCompleted => status == 'completed';
 
   factory Memo.fromRecord(Map<String, dynamic> record) {
     final payload = record['payload'] as Map<String, dynamic>;
     final dueAt = payload['due_at'] as String?;
+    final completedAt = payload['completed_at'] as String?;
     return Memo(
       record['record_id'] as String,
       record['version'] as int,
@@ -33,6 +36,7 @@ class Memo {
       dueAt == null ? null : DateTime.parse(dueAt),
       payload['time_zone'] as String,
       status: payload['status'] as String? ?? 'active',
+      completedAt: completedAt == null ? null : DateTime.parse(completedAt),
     );
   }
 }

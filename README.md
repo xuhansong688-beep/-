@@ -54,6 +54,12 @@ flutter run -d windows
 
 更新到此版本后需重启后端。Windows 构建时可通过 `--dart-define=DAYNOTE_DATA_DIR=目标目录` 指定本机日记缓存目录。
 
+## 提醒时间轴
+
+提醒页默认显示当天。点击周日期、使用箭头或左右滑动可以翻天。点「查看一周」打开七天概览，点任意一天回到日视图。
+
+勾选完成时，服务端会记录实际完成时间。跨天完成时，原计划日期保留安排，完成日期显示实际完成记录。「回顾这一天」汇总所选日期的完成和未完成事项。
+
 ## 配置 AI 复盘
 
 后端支持 Chat Completions 兼容接口。启动后端前设置 `JOURNAL_AI_BASE_URL`（接口根地址，例如 `https://api.example.com/v1`）、`JOURNAL_AI_MODEL` 和 `JOURNAL_AI_API_KEY`。密钥由服务端环境读取。回环地址上的本地模型可以省略密钥。

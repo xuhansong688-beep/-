@@ -15,6 +15,10 @@ from .reminders import update_schedule
 PAGE_SIZE = 100
 
 
+def _utc_iso(value):
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
 class Memo(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -110,7 +114,16 @@ def _apply(connection, mutation: Mutation) -> dict:
         payload = mutation.payload.model_dump(mode="json") if mutation.payload else None
         memo = mutation.payload if isinstance(mutation.payload, Memo) else None
         if memo and memo.due_at:
-            payload["due_at"] = memo.due_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+            payload["due_at"] = _utc_iso(memo.due_at)
+        if memo and memo.status == "completed":
+            previous = current["payload"] if current is not None else None
+            if previous and previous.get("status") == "completed":
+                completed_at = previous.get("completed_at")
+            else:
+                row = connection.execute("SELECT clock_timestamp() AS completed_at").fetchone()
+                completed_at = _utc_iso(row["completed_at"])
+            if completed_at is not None:
+                payload["completed_at"] = completed_at
         record = {
             "record_id": str(mutation.record_id), "kind": mutation.kind, "version": version + 1,
             "deleted": mutation.delete, "payload": payload,
