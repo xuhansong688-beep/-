@@ -1,6 +1,6 @@
 # 日记与备忘
 
-面向个人的 Windows 和 iPhone 应用。当前开发分支包含私人账户、备忘同步、备忘通知调度、日记草稿和 AI 复盘。日记通知、明日计划和课表的范围见[第一版设计](docs/superpowers/specs/2026-11-29-cross-device-journal-design.md)。
+面向个人的 Windows 和 iPhone 应用。当前开发分支包含私人账户、备忘同步、备忘通知调度、日记草稿、AI 复盘和明日计划。日记通知和课表的范围见[第一版设计](docs/superpowers/specs/2026-11-29-cross-device-journal-design.md)。
 
 还在酝酿的功能记在[产品点子清单](docs/ideas.md)。
 
@@ -29,7 +29,7 @@ from pathlib import Path
 import psycopg
 
 with psycopg.connect(os.environ['JOURNAL_DATABASE_URL']) as db:
-    for name in ('001_sync.sql', '002_reminders.sql', '003_reviews.sql'):
+    for name in ('001_sync.sql', '002_reminders.sql', '003_reviews.sql', '004_plans.sql'):
         db.execute((Path('server/migrations') / name).read_text(encoding='utf-8'))
 print('Database initialized')
 '@ | & $python -
@@ -38,7 +38,7 @@ if ($LASTEXITCODE -eq 0) {
 }
 ```
 
-出现 Database initialized 就表示表已建好。数据库初始化只需做一次，之后用同一组环境变量直接启动 Uvicorn。已有前两份 SQL 创建的表时，把循环中的文件列表改为只含 `003_reviews.sql`。使用预置用户名和刚才输入的密码登录。Windows 本机开发地址为 `http://127.0.0.1:8000`。不同设备使用同一个 HTTPS 服务地址和私人账户。数据库连接、账户密码和签名材料通过部署环境配置。
+出现 Database initialized 就表示表已建好。之后用同一组环境变量直接启动 Uvicorn。已有数据库时，循环里只保留尚未执行的迁移文件。例如已经能使用 AI 复盘时，只需执行 `004_plans.sql`。使用预置用户名和刚才输入的密码登录。Windows 本机开发地址为 `http://127.0.0.1:8000`。不同设备使用同一个 HTTPS 服务地址和私人账户。数据库连接、账户密码和签名材料通过部署环境配置。
 
 ```powershell
 cd app
@@ -73,6 +73,8 @@ Windows 本地用户可启动 DeepSeek 版后端：
 后端支持 Chat Completions 兼容接口。启动后端前设置 `JOURNAL_AI_BASE_URL`（接口根地址，例如 `https://api.example.com/v1`）、`JOURNAL_AI_MODEL` 和 `JOURNAL_AI_API_KEY`。密钥由服务端环境读取。回环地址上的本地模型可以省略密钥。
 
 首次复盘会显示配置的服务地址，明确同意后才发送这篇日记、同日提醒和复盘对话。可以在复盘页撤回授权。未配置 AI 或模型回复失败时，已经保存的日记仍可继续编辑。
+
+在 AI 复盘页点「明日计划」，再点「生成明日计划」。计划日期为日记日期的次日。生成时也会参考计划当天已有的备忘。改好事项和时间后，勾选要安排的项目并点「加入备忘」。时间待定的事项保留在计划里，已有具体时间的项目经你确认后进入提醒时间轴。
 
 ## iPhone 备忘提醒
 

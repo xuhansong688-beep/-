@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from fastapi import FastAPI
 
-from . import ai, auth, reminders, sync
+from . import ai, auth, plans, reminders, sync
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,7 @@ def create_app(settings: Settings, *, review_model: ai.ReviewModel | None = None
     app.include_router(sync.router(settings.database_url))
     app.include_router(reminders.router(settings.database_url))
     app.include_router(ai.router(settings.database_url, review_model))
+    app.include_router(plans.router(settings.database_url, review_model))
     return app
 
 

@@ -106,7 +106,7 @@ def _preferences(connection, model: ReviewModel | None) -> dict:
     }
 
 
-def _check_model(connection, model: ReviewModel | None) -> ReviewModel:
+def require_model(connection, model: ReviewModel | None) -> ReviewModel:
     if model is None:
         raise HTTPException(503, "AI review service is not configured")
     if not _preferences(connection, model)["consent"]:
@@ -171,7 +171,7 @@ def router(database_url: str, model: ReviewModel | None) -> APIRouter:
             ).fetchone()
             if journal is None or journal["payload"]["status"] != "finished":
                 raise HTTPException(409, "Finish and synchronize the journal first")
-            active_model = _check_model(connection, model)
+            active_model = require_model(connection, model)
             existing = connection.execute(
                 """SELECT * FROM journal_reviews WHERE initial_operation_id = %s
                    OR (journal_id = %s AND journal_version = %s AND tone = %s)
@@ -206,7 +206,7 @@ def router(database_url: str, model: ReviewModel | None) -> APIRouter:
                   authorization: Annotated[str | None, Header()] = None) -> dict:
         require_session(database_url, authorization)
         with psycopg.connect(database_url, row_factory=dict_row) as connection:
-            active_model = _check_model(connection, model)
+            active_model = require_model(connection, model)
             review = connection.execute("SELECT * FROM journal_reviews WHERE review_id = %s FOR UPDATE", (review_id,)).fetchone()
             if review is None:
                 raise HTTPException(404, "Review was not found")

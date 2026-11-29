@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +10,7 @@ import '../sync/offline_queue.dart';
 import '../workspace_navigation.dart';
 import 'reminder_settings.dart';
 import 'reminder_timeline.dart';
+import 'time_wheel.dart';
 
 class MemoPage extends StatefulWidget {
   const MemoPage({super.key});
@@ -489,7 +489,7 @@ class _MemoEditorState extends State<MemoEditor> {
               Row(
                 children: [
                   Expanded(
-                    child: _TimeWheel(
+                    child: TimeWheel(
                       label: '小时',
                       wheelKey: const Key('memo-reminder-hour'),
                       count: 24,
@@ -500,7 +500,7 @@ class _MemoEditorState extends State<MemoEditor> {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: _TimeWheel(
+                    child: TimeWheel(
                       label: '分钟',
                       wheelKey: const Key('memo-reminder-minute'),
                       count: 60,
@@ -530,91 +530,6 @@ class _MemoEditorState extends State<MemoEditor> {
         FilledButton(
           onPressed: _title.text.trim().isEmpty ? null : _save,
           child: const Text('保存'),
-        ),
-      ],
-    );
-  }
-}
-
-class _TimeWheel extends StatefulWidget {
-  const _TimeWheel({
-    required this.label,
-    required this.wheelKey,
-    required this.count,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final String label;
-  final Key wheelKey;
-  final int count;
-  final int value;
-  final ValueChanged<int> onChanged;
-
-  @override
-  State<_TimeWheel> createState() => _TimeWheelState();
-}
-
-class _TimeWheelState extends State<_TimeWheel> {
-  static const double _itemExtent = 34;
-  late final _controller = FixedExtentScrollController(
-    initialItem: widget.value,
-    keepScrollOffset: false,
-  );
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final behavior = ScrollConfiguration.of(context);
-    return Column(
-      children: [
-        Text(widget.label, style: theme.textTheme.labelLarge),
-        SizedBox(
-          height: _itemExtent * 3,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Container(
-                height: _itemExtent,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.secondaryContainer,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-              Semantics(
-                label: widget.label,
-                child: ListWheelScrollView.useDelegate(
-                  key: widget.wheelKey,
-                  controller: _controller,
-                  itemExtent: _itemExtent,
-                  overAndUnderCenterOpacity: 0.5,
-                  scrollBehavior: behavior.copyWith(
-                    dragDevices: {
-                      ...behavior.dragDevices,
-                      PointerDeviceKind.mouse,
-                    },
-                    physics: const FixedExtentScrollPhysics(),
-                  ),
-                  onSelectedItemChanged: widget.onChanged,
-                  childDelegate: ListWheelChildBuilderDelegate(
-                    childCount: widget.count,
-                    builder: (context, index) => Center(
-                      child: Text(
-                        index.toString().padLeft(2, '0'),
-                        style: theme.textTheme.titleMedium,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
         ),
       ],
     );

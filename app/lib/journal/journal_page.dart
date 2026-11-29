@@ -116,8 +116,11 @@ class _JournalPageState extends State<JournalPage> {
     }
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) =>
-            ReviewPage(client: client, journalId: JournalStore.recordId(day)),
+        builder: (_) => ReviewPage(
+          client: client,
+          journalId: JournalStore.recordId(day),
+          journalDate: DateTime.parse(day),
+        ),
       ),
     );
   }

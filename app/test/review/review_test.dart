@@ -59,6 +59,9 @@ void main() {
               {'role': 'assistant', 'text': '今天完成了报告。'},
             ],
           });
+        case '/v1/reviews/review/plan':
+          expect(request.method, 'GET');
+          return response({'plan': null});
       }
       return http.Response('', 404);
     });
@@ -87,6 +90,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(reviews, 1);
     expect(find.text('今天完成了报告。'), findsOneWidget);
+    await tester.tap(find.text('明日计划'));
+    await tester.pumpAndSettle();
+    expect(find.text('生成明日计划'), findsOneWidget);
   });
 }
 

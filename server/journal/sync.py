@@ -15,6 +15,11 @@ from .reminders import update_schedule
 PAGE_SIZE = 100
 
 
+def lock_writes(connection) -> None:
+    # Serializing writers for the private account keeps cursors ordered by commit.
+    connection.execute("SELECT pg_advisory_xact_lock(1920121102)")
+
+
 def _utc_iso(value):
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
@@ -86,7 +91,7 @@ class SyncRequest(BaseModel):
     mutations: list[Mutation] = Field(default_factory=list, max_length=PAGE_SIZE)
 
 
-def _apply(connection, mutation: Mutation) -> dict:
+def apply_mutation(connection, mutation: Mutation) -> dict:
     submitted = mutation.model_dump(mode="json")
     receipt = connection.execute(
         "SELECT mutation, result FROM journal_operations WHERE operation_id = %s", (mutation.operation_id,)
@@ -155,10 +160,9 @@ def router(database_url: str) -> APIRouter:
     def sync(request: SyncRequest, authorization: Annotated[str | None, Header()] = None) -> dict:
         require_session(database_url, authorization)
         with psycopg.connect(database_url, row_factory=dict_row) as connection:
-            # Serializing writers for the private account keeps cursors ordered by commit.
             if request.mutations:
-                connection.execute("SELECT pg_advisory_xact_lock(1920121102)")
-            results = [_apply(connection, mutation) for mutation in request.mutations]
+                lock_writes(connection)
+            results = [apply_mutation(connection, mutation) for mutation in request.mutations]
             page = connection.execute(
                 "SELECT cursor, value FROM journal_changes WHERE cursor > %s ORDER BY cursor LIMIT %s",
                 (request.cursor, PAGE_SIZE + 1),

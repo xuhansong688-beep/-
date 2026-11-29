@@ -141,6 +141,68 @@ class DaynoteClient {
     body: {'text': text, 'operation_id': operationId},
   );
 
+  Future<Map<String, dynamic>> getPlan(String reviewId) =>
+      _jsonRequest('GET', '/v1/reviews/${Uri.encodeComponent(reviewId)}/plan');
+
+  Future<Map<String, dynamic>> generatePlan(
+    String reviewId,
+    DateTime targetDate,
+  ) => _jsonRequest(
+    'POST',
+    '/v1/reviews/${Uri.encodeComponent(reviewId)}/plan',
+    timeout: const Duration(seconds: 45),
+    body: {
+      'start': _localTimestamp(targetDate),
+      'end': _localTimestamp(
+        DateTime(targetDate.year, targetDate.month, targetDate.day + 1),
+      ),
+    },
+  );
+
+  Future<Map<String, dynamic>> editPlanItem(
+    String planId,
+    String itemId, {
+    required int revision,
+    required String title,
+    required String? time,
+  }) => _jsonRequest(
+    'PUT',
+    '/v1/plans/${Uri.encodeComponent(planId)}/items/${Uri.encodeComponent(itemId)}',
+    body: {'revision': revision, 'title': title, 'time': time},
+  );
+
+  Future<Map<String, dynamic>> addPlanMemos(
+    String planId,
+    int revision,
+    Map<String, DateTime> items,
+  ) async {
+    final response = await _post(
+      '/v1/plans/${Uri.encodeComponent(planId)}/memos',
+      {
+        'revision': revision,
+        'time_zone': const String.fromEnvironment(
+          'DAYNOTE_TIME_ZONE',
+          defaultValue: 'UTC',
+        ),
+        'items': items.map((id, dueAt) => MapEntry(id, _localTimestamp(dueAt))),
+      },
+    );
+    for (final record
+        in (response['memos'] as List).cast<Map<String, dynamic>>()) {
+      _applyRecord(record);
+    }
+    return response['plan'] as Map<String, dynamic>;
+  }
+
+  static String _localTimestamp(DateTime value) {
+    final local = value.toLocal();
+    final minutes = local.timeZoneOffset.inMinutes;
+    final sign = minutes < 0 ? '-' : '+';
+    final hours = (minutes.abs() ~/ 60).toString().padLeft(2, '0');
+    final remainder = (minutes.abs() % 60).toString().padLeft(2, '0');
+    return '${local.toIso8601String()}$sign$hours:$remainder';
+  }
+
   Future<void> saveMemo({
     required String title,
     required String timeZone,

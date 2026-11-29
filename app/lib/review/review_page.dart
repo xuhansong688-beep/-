@@ -4,12 +4,19 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../sync/api.dart';
+import 'plan_page.dart';
 
 class ReviewPage extends StatefulWidget {
-  const ReviewPage({required this.client, required this.journalId, super.key});
+  const ReviewPage({
+    required this.client,
+    required this.journalId,
+    required this.journalDate,
+    super.key,
+  });
 
   final DaynoteClient client;
   final String journalId;
+  final DateTime journalDate;
 
   @override
   State<ReviewPage> createState() => _ReviewPageState();
@@ -131,6 +138,20 @@ class _ReviewPageState extends State<ReviewPage> {
     _pendingText = null;
   }
 
+  void _openPlan(String reviewId, String provider) {
+    final date = widget.journalDate;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => PlanPage(
+          client: widget.client,
+          reviewId: reviewId,
+          provider: provider,
+          targetDate: DateTime(date.year, date.month, date.day + 1),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = _settings;
@@ -202,6 +223,19 @@ class _ReviewPageState extends State<ReviewPage> {
                       child: const Text('允许并开始'),
                     ),
                   ] else if (review != null) ...[
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: _busy
+                            ? null
+                            : () => _openPlan(
+                                review['review_id'] as String,
+                                settings!['provider'] as String,
+                              ),
+                        icon: const Icon(Icons.event_note_outlined),
+                        label: const Text('明日计划'),
+                      ),
+                    ),
                     if (review['tone'] != _tone)
                       TextButton(
                         onPressed: _busy
