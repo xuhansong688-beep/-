@@ -5,13 +5,23 @@ import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
 class Memo {
-  const Memo(this.id, this.version, this.title, this.dueAt, this.timeZone);
+  const Memo(
+    this.id,
+    this.version,
+    this.title,
+    this.dueAt,
+    this.timeZone, {
+    this.status = 'active',
+  });
 
   final String id;
   final int version;
   final String title;
   final DateTime? dueAt;
   final String timeZone;
+  final String status;
+
+  bool get isCompleted => status == 'completed';
 
   factory Memo.fromRecord(Map<String, dynamic> record) {
     final payload = record['payload'] as Map<String, dynamic>;
@@ -22,6 +32,7 @@ class Memo {
       payload['title'] as String,
       dueAt == null ? null : DateTime.parse(dueAt),
       payload['time_zone'] as String,
+      status: payload['status'] as String? ?? 'active',
     );
   }
 }
@@ -96,16 +107,25 @@ class DaynoteClient {
     required String timeZone,
     DateTime? dueAt,
     Memo? existing,
+    String? status,
   }) {
     return _queue(existing, {
       'title': title.trim(),
       'due_at': dueAt?.toUtc().toIso8601String(),
       'time_zone': timeZone,
-      'status': 'active',
+      'status': status ?? existing?.status ?? 'active',
     });
   }
 
   Future<void> deleteMemo(Memo memo) => _queue(memo, null);
+
+  Future<void> setMemoCompleted(Memo memo, bool completed) => saveMemo(
+    title: memo.title,
+    timeZone: memo.timeZone,
+    dueAt: memo.dueAt,
+    existing: memo,
+    status: completed ? 'completed' : 'active',
+  );
 
   Future<void> retryEdit() => _sync();
 

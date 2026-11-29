@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../journal/journal_page.dart';
 import '../sync/api.dart';
 import '../sync/offline_queue.dart';
+import '../workspace_navigation.dart';
 import 'reminder_settings.dart';
 
 class MemoPage extends StatefulWidget {
@@ -29,6 +30,8 @@ class _MemoPageState extends State<MemoPage> {
   final _settings = ReminderSettings();
   final _isIphone = defaultTargetPlatform == TargetPlatform.iOS;
   DaynoteClient? _client;
+  JournalStore? _journalStore;
+  WorkspaceTab _selectedTab = WorkspaceTab.reminders;
   bool _busy = false;
   bool _pushReady = false;
   bool _pushEvent = false;
@@ -99,12 +102,14 @@ class _MemoPageState extends State<MemoPage> {
     if (!mounted) return;
     setState(() {
       _client = null;
+      _journalStore = null;
+      _selectedTab = WorkspaceTab.reminders;
       _pushReady = false;
       _error = null;
     });
   }
 
-  Future<void> _openJournal() async {
+  JournalStore _createJournalStore() {
     final client = _client;
     final endpoint = client?.endpoint ?? Uri.tryParse(_endpoint.text.trim());
     if (endpoint == null ||
@@ -116,18 +121,32 @@ class _MemoPageState extends State<MemoPage> {
     if (client == null && !file.existsSync()) {
       throw const DaynoteException('此账户还没有本机日记。请先联网登录并打开日记。');
     }
-    final JournalStore store;
     try {
       file.parent.createSync(recursive: true);
-      store = JournalStore(file.path);
+      return JournalStore(file.path);
     } on Exception {
       throw const DaynoteException('无法打开本机日记文件，请检查存储位置。');
     }
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => JournalPage(store: store, client: client),
-      ),
-    );
+  }
+
+  Future<void> _openLocalJournal() async {
+    final store = _createJournalStore();
+    await Navigator.of(
+      context,
+    ).push<void>(MaterialPageRoute(builder: (_) => JournalPage(store: store)));
+  }
+
+  Future<void> _selectTab(WorkspaceTab tab) async {
+    if (tab == _selectedTab) return;
+    if (tab == WorkspaceTab.journal) _journalStore ??= _createJournalStore();
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _selectedTab = tab);
+  }
+
+  void _setCompleted(Memo memo, bool completed) {
+    final client = _client;
+    if (client == null) return;
+    unawaited(_run(() => client.setMemoCompleted(memo, completed)));
   }
 
   Future<void> _enablePush({required bool prompt}) async {
@@ -176,6 +195,7 @@ class _MemoPageState extends State<MemoPage> {
             setState(() => _error = '这项备忘已删除或不可用。');
             return;
           }
+          setState(() => _selectedTab = WorkspaceTab.reminders);
           await showDialog<void>(
             context: context,
             builder: (context) => AlertDialog(
@@ -206,14 +226,8 @@ class _MemoPageState extends State<MemoPage> {
         title: const Text('日记与备忘'),
         actions: [
           if (client != null)
-            TextButton.icon(
-              onPressed: _busy ? null : () => _run(_openJournal),
-              icon: const Icon(Icons.book_outlined),
-              label: const Text('日记'),
-            ),
-          if (client != null)
             IconButton(
-              tooltip: '同步备忘',
+              tooltip: '同步提醒',
               icon: const Icon(Icons.sync),
               onPressed: _busy ? null : () => _run(client.refresh),
             ),
@@ -226,35 +240,61 @@ class _MemoPageState extends State<MemoPage> {
         ],
       ),
       body: SafeArea(
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: client == null ? 460 : 760),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(22, 28, 22, 48),
-              children: [
-                if (_busy) const LinearProgressIndicator(),
-                if (_error case final error?)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 16, top: 16),
-                    child: Text(
-                      error,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
+        child: client == null
+            ? _centeredList(460, [..._status(), ..._signInFields()])
+            : Column(
+                children: [
+                  ..._status(),
+                  Expanded(
+                    child: WorkspaceNavigation(
+                      selected: _selectedTab,
+                      bottomNavigation:
+                          _isIphone ||
+                          defaultTargetPlatform == TargetPlatform.android,
+                      onSelected: (tab) => _run(() => _selectTab(tab)),
+                      journal: _journalStore == null
+                          ? const SizedBox.shrink()
+                          : JournalPage(
+                              store: _journalStore!,
+                              client: client,
+                              embedded: true,
+                              showReminders: true,
+                              reminders: client.memos,
+                              onToggleReminder: _busy || client.hasPendingEdit
+                                  ? null
+                                  : _setCompleted,
+                            ),
+                      reminders: _centeredList(760, _memoList(context, client)),
                     ),
                   ),
-                if (client == null)
-                  ..._signInFields()
-                else
-                  ..._memoList(context, client),
-              ],
-            ),
-          ),
-        ),
+                ],
+              ),
       ),
     );
   }
+
+  List<Widget> _status() => [
+    if (_busy) const LinearProgressIndicator(),
+    if (_error case final error?)
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 22),
+        child: Text(
+          error,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      ),
+  ];
+
+  Widget _centeredList(double width, List<Widget> children) => Align(
+    alignment: Alignment.topCenter,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: width),
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(22, 28, 22, 48),
+        children: children,
+      ),
+    ),
+  );
 
   List<Widget> _signInFields() => [
     Text('登录私人账户', style: Theme.of(context).textTheme.headlineSmall),
@@ -285,7 +325,7 @@ class _MemoPageState extends State<MemoPage> {
       child: const Text('登录'),
     ),
     TextButton(
-      onPressed: _busy ? null : () => _run(_openJournal),
+      onPressed: _busy ? null : () => _run(_openLocalJournal),
       child: const Text('打开本机日记'),
     ),
   ];
@@ -299,7 +339,7 @@ class _MemoPageState extends State<MemoPage> {
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Text('备忘', style: Theme.of(context).textTheme.headlineMedium),
+          Text('提醒', style: Theme.of(context).textTheme.headlineMedium),
           FilledButton.icon(
             onPressed: editDisabled ? null : () => _edit(client),
             icon: const Icon(Icons.add),
@@ -326,8 +366,21 @@ class _MemoPageState extends State<MemoPage> {
       for (final memo in client.memos)
         Card(
           child: ListTile(
-            leading: Icon(memo.dueAt == null ? Icons.notes : Icons.schedule),
-            title: Text(memo.title),
+            leading: Semantics(
+              label: '${memo.title}的完成状态',
+              child: Checkbox(
+                value: memo.isCompleted,
+                onChanged: editDisabled
+                    ? null
+                    : (value) => _setCompleted(memo, value == true),
+              ),
+            ),
+            title: Text(
+              memo.title,
+              style: memo.isCompleted
+                  ? const TextStyle(decoration: TextDecoration.lineThrough)
+                  : null,
+            ),
             subtitle: Text(
               memo.dueAt == null ? '未设置时间' : _formatDate(context, memo.dueAt!),
             ),

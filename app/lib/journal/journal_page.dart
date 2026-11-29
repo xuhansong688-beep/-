@@ -6,10 +6,22 @@ import '../sync/api.dart';
 import '../sync/offline_queue.dart';
 
 class JournalPage extends StatefulWidget {
-  const JournalPage({required this.store, this.client, super.key});
+  const JournalPage({
+    required this.store,
+    this.client,
+    this.reminders = const [],
+    this.onToggleReminder,
+    this.showReminders = false,
+    this.embedded = false,
+    super.key,
+  });
 
   final JournalStore store;
   final DaynoteClient? client;
+  final List<Memo> reminders;
+  final void Function(Memo, bool)? onToggleReminder;
+  final bool showReminders;
+  final bool embedded;
 
   @override
   State<JournalPage> createState() => _JournalPageState();
@@ -102,6 +114,9 @@ class _JournalPageState extends State<JournalPage> {
     final other = entry?.other;
     final theme = Theme.of(context);
     final date = MaterialLocalizations.of(context).formatFullDate(_date);
+    final dayReminders = widget.reminders
+        .where((memo) => DateUtils.isSameDay(memo.dueAt?.toLocal(), _date))
+        .toList();
     final status = other != null
         ? '需要选择一个版本'
         : entry == null
@@ -113,17 +128,19 @@ class _JournalPageState extends State<JournalPage> {
         : '草稿已同步';
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('日记'),
-        actions: [
-          if (widget.client != null)
-            IconButton(
-              icon: const Icon(Icons.sync),
-              tooltip: '同步日记',
-              onPressed: _syncing ? null : _sync,
+      appBar: widget.embedded
+          ? null
+          : AppBar(
+              title: const Text('日记'),
+              actions: [
+                if (widget.client != null)
+                  IconButton(
+                    icon: const Icon(Icons.sync),
+                    tooltip: '同步日记',
+                    onPressed: _syncing ? null : _sync,
+                  ),
+              ],
             ),
-        ],
-      ),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -131,6 +148,21 @@ class _JournalPageState extends State<JournalPage> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(24, 24, 24, 40),
             children: [
+              if (widget.embedded) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('日记', style: theme.textTheme.headlineMedium),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.sync),
+                      tooltip: '同步日记',
+                      onPressed: _syncing ? null : _sync,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
               OutlinedButton.icon(
                 onPressed: _syncing ? null : _chooseDate,
                 icon: const Icon(Icons.calendar_today_outlined),
@@ -142,6 +174,10 @@ class _JournalPageState extends State<JournalPage> {
               if (_error case final error?)
                 Text(error, style: TextStyle(color: theme.colorScheme.error)),
               const SizedBox(height: 18),
+              if (widget.showReminders || widget.reminders.isNotEmpty) ...[
+                _reminderChecklist(dayReminders),
+                const SizedBox(height: 18),
+              ],
               if (other != null) ...[
                 _version('本机的版本', entry!, () => _resolve(keepLocal: true)),
                 const SizedBox(height: 12),
@@ -184,6 +220,39 @@ class _JournalPageState extends State<JournalPage> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _reminderChecklist(List<Memo> reminders) {
+    final finished = reminders.where((memo) => memo.isCompleted).length;
+    final toggle = widget.onToggleReminder;
+    return Card(
+      child: ExpansionTile(
+        initiallyExpanded: true,
+        title: const Text('当天提醒'),
+        subtitle: reminders.isEmpty
+            ? const Text('这天没有安排提醒')
+            : Text('$finished / ${reminders.length} 已完成'),
+        children: [
+          for (final memo in reminders)
+            CheckboxListTile(
+              controlAffinity: ListTileControlAffinity.leading,
+              value: memo.isCompleted,
+              onChanged: toggle == null
+                  ? null
+                  : (value) => toggle(memo, value == true),
+              title: Text(
+                memo.title,
+                style: memo.isCompleted
+                    ? const TextStyle(decoration: TextDecoration.lineThrough)
+                    : null,
+              ),
+              subtitle: Text(
+                TimeOfDay.fromDateTime(memo.dueAt!.toLocal()).format(context),
+              ),
+            ),
+        ],
       ),
     );
   }

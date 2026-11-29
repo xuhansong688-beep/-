@@ -1,11 +1,65 @@
 import 'dart:io';
 
 import 'package:daynote/journal/journal_page.dart';
+import 'package:daynote/sync/api.dart';
 import 'package:daynote/sync/offline_queue.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('the daily checklist toggles the underlying reminder', (
+    tester,
+  ) async {
+    final store = JournalStore.memory();
+    final today = DateUtils.dateOnly(DateTime.now());
+    var memo = Memo('same-record', 1, '交作业', today, 'UTC');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            return JournalPage(
+              store: store,
+              reminders: [
+                memo,
+                Memo(
+                  'other-day',
+                  1,
+                  '明天交作业',
+                  today.add(const Duration(days: 1)),
+                  'UTC',
+                ),
+                const Memo('unscheduled', 1, '暂未安排', null, 'UTC'),
+              ],
+              onToggleReminder: (item, complete) {
+                expect(item.id, 'same-record');
+                setState(
+                  () => memo = Memo(
+                    item.id,
+                    2,
+                    item.title,
+                    item.dueAt,
+                    item.timeZone,
+                    status: complete ? 'completed' : 'active',
+                  ),
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
+    final tile = find.widgetWithText(CheckboxListTile, '交作业');
+    expect(tester.widget<CheckboxListTile>(tile).value, isFalse);
+    expect(find.text('明天交作业'), findsNothing);
+    expect(find.text('暂未安排'), findsNothing);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(tile).value, isTrue);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(tile).value, isFalse);
+  });
+
   testWidgets('the offline editor saves the text and can mark it finished', (
     tester,
   ) async {

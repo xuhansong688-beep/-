@@ -46,7 +46,7 @@ void main() {
         final change = <String, Object?>{
           'record_id': operation['record_id'],
           'kind': 'memo',
-          'version': 1,
+          'version': (operation['base_version'] as int) + 1,
           'deleted': false,
           'payload': operation['payload'],
         };
@@ -71,10 +71,23 @@ void main() {
     await windows.signIn('owner', 'test password');
     await iphone.signIn('owner', 'test password');
 
-    await windows.saveMemo(title: '交作业', timeZone: 'Europe/Paris');
+    final due = DateTime.utc(2026, 11, 30, 14, 37);
+    await windows.saveMemo(title: '交作业', timeZone: 'Europe/Paris', dueAt: due);
     await iphone.refresh();
 
     expect(iphone.memos.single.title, '交作业');
     expect(iphone.memos.single.id, windows.memos.single.id);
+
+    await iphone.setMemoCompleted(iphone.memos.single, true);
+    await windows.refresh();
+    final completed = windows.memos.single;
+    expect(completed.isCompleted, isTrue);
+    expect(completed.dueAt, due);
+    expect(completed.timeZone, 'Europe/Paris');
+
+    await windows.setMemoCompleted(completed, false);
+    await iphone.refresh();
+    expect(iphone.memos.single.isCompleted, isFalse);
+    expect(iphone.memos.single.id, completed.id);
   });
 }

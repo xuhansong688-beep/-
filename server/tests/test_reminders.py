@@ -93,3 +93,24 @@ def test_expired_device_is_not_used_for_later_reminders(app_client):
     assert run_due_notifications(url, due, send) == 0
     assert run_due_notifications(url, due + timedelta(minutes=3), send) == 0
     assert len(sent) == 1
+
+
+def test_completing_memo_stops_unsent_reminder(app_client):
+    from journal.reminders import run_due_notifications
+
+    headers = login(app_client)
+    register_phone(app_client, headers)
+    due = datetime.now(UTC) + timedelta(minutes=5)
+    record_id = schedule(app_client, headers, due)
+    update = memo(record_id, 1, "交作业")
+    update["payload"].update(due_at=due.isoformat(), time_zone="UTC", status="completed")
+    result = sync(app_client, headers, mutations=[update])["results"][0]
+    assert result["record"]["payload"]["status"] == "completed"
+    sent = []
+
+    def send(device, notification):
+        sent.append(notification)
+        return "sent"
+
+    assert run_due_notifications(app_client.app.state.database_url, due, send) == 0
+    assert sent == []
