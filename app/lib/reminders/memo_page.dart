@@ -306,9 +306,9 @@ class _MemoPageState extends State<MemoPage> {
   }
 
   Future<void> _edit(DaynoteClient client, [Memo? memo]) async {
-    final draft = await showDialog<_MemoDraft>(
+    final draft = await showDialog<MemoDraft>(
       context: context,
-      builder: (context) => _MemoEditor(memo),
+      builder: (context) => MemoEditor(memo),
     );
     if (draft == null || !mounted) return;
     await _run(
@@ -348,63 +348,78 @@ class _MemoPageState extends State<MemoPage> {
   }
 }
 
-class _MemoDraft {
-  const _MemoDraft(this.title, this.dueAt);
+class MemoDraft {
+  const MemoDraft(this.title, this.dueAt);
 
   final String title;
   final DateTime? dueAt;
 }
 
-class _MemoEditor extends StatefulWidget {
-  const _MemoEditor(this.memo);
+class MemoEditor extends StatefulWidget {
+  const MemoEditor(this.memo, {super.key});
 
   final Memo? memo;
 
   @override
-  State<_MemoEditor> createState() => _MemoEditorState();
+  State<MemoEditor> createState() => _MemoEditorState();
 }
 
-class _MemoEditorState extends State<_MemoEditor> {
+class _MemoEditorState extends State<MemoEditor> {
+  static final _timePattern = RegExp(r'^([01]?\d|2[0-3]):([0-5]\d)$');
+
   late final TextEditingController _title = TextEditingController(
     text: widget.memo?.title,
   );
-  late DateTime? _dueAt = widget.memo?.dueAt?.toLocal();
+  late DateTime? _date = widget.memo?.dueAt?.toLocal();
+  late final TextEditingController _time = TextEditingController(
+    text: _date == null ? '' : _formatTime(_date!),
+  );
 
   @override
   void dispose() {
     _title.dispose();
+    _time.dispose();
     super.dispose();
   }
 
-  Future<void> _selectTime() async {
-    final now = DateTime.now();
+  Future<void> _selectDate() async {
+    final first = DateTime(1970);
+    final last = DateTime(2100, 12, 31);
+    final initial = _date ?? DateTime.now();
     final date = await showDatePicker(
       context: context,
-      initialDate: _dueAt ?? now,
-      firstDate: DateTime(1970),
-      lastDate: DateTime(2100, 12, 31),
+      initialDate: initial.isBefore(first)
+          ? first
+          : (initial.isAfter(last) ? last : initial),
+      firstDate: first,
+      lastDate: last,
+      cancelText: '取消',
+      confirmText: '确定',
     );
     if (date == null || !mounted) return;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(_dueAt ?? now),
-    );
-    if (time == null || !mounted) return;
-    setState(
-      () => _dueAt = DateTime(
-        date.year,
-        date.month,
-        date.day,
-        time.hour,
-        time.minute,
-      ),
-    );
+    setState(() => _date = date);
   }
 
   @override
   Widget build(BuildContext context) {
+    final time = _time.text.trim().replaceAll('：', ':');
+    final parts = _timePattern.firstMatch(time);
+    final date = _date;
+    final hasSchedule = date != null || time.isNotEmpty;
+    final dueAt = date == null || parts == null
+        ? null
+        : DateTime(
+            date.year,
+            date.month,
+            date.day,
+            int.parse(parts[1]!),
+            int.parse(parts[2]!),
+          );
+    final canSave =
+        _title.text.trim().isNotEmpty && (!hasSchedule || dueAt != null);
     return AlertDialog(
       title: Text(widget.memo == null ? '新建备忘' : '编辑备忘'),
+      scrollable: true,
       content: SizedBox(
         width: 380,
         child: Column(
@@ -417,17 +432,38 @@ class _MemoEditorState extends State<_MemoEditor> {
               maxLength: 1000,
               decoration: const InputDecoration(labelText: '要记住的事'),
             ),
-            TextButton.icon(
-              onPressed: _selectTime,
-              icon: const Icon(Icons.schedule),
+            OutlinedButton.icon(
+              onPressed: _selectDate,
+              icon: const Icon(Icons.calendar_today_outlined),
               label: Text(
-                _dueAt == null ? '设置时间' : _formatDate(context, _dueAt!),
+                date == null
+                    ? '选择提醒日期'
+                    : '日期 ${MaterialLocalizations.of(context).formatShortDate(date)}',
               ),
             ),
-            if (_dueAt != null)
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('memo-reminder-time'),
+              controller: _time,
+              keyboardType: TextInputType.datetime,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: '提醒时间（24 小时制）',
+                hintText: '例如 14:30',
+                prefixIcon: const Icon(Icons.schedule),
+                helperText: date != null && time.isEmpty ? '请输入小时和分钟' : null,
+                errorText: time.isNotEmpty && parts == null
+                    ? '请输入有效时间，例如 14:30'
+                    : null,
+              ),
+            ),
+            if (hasSchedule)
               TextButton(
-                onPressed: () => setState(() => _dueAt = null),
-                child: const Text('清除时间'),
+                onPressed: () => setState(() {
+                  _date = null;
+                  _time.clear();
+                }),
+                child: const Text('清除提醒'),
               ),
           ],
         ),
@@ -438,12 +474,10 @@ class _MemoEditorState extends State<_MemoEditor> {
           child: const Text('取消'),
         ),
         FilledButton(
-          onPressed: _title.text.trim().isEmpty
-              ? null
-              : () => Navigator.pop(
-                  context,
-                  _MemoDraft(_title.text.trim(), _dueAt),
-                ),
+          onPressed: canSave
+              ? () =>
+                    Navigator.pop(context, MemoDraft(_title.text.trim(), dueAt))
+              : null,
           child: const Text('保存'),
         ),
       ],
@@ -454,5 +488,11 @@ class _MemoEditorState extends State<_MemoEditor> {
 String _formatDate(BuildContext context, DateTime value) {
   final local = value.toLocal();
   final date = MaterialLocalizations.of(context).formatShortDate(local);
-  return '$date  ${TimeOfDay.fromDateTime(local).format(context)}';
+  return '$date  ${_formatTime(local)}';
+}
+
+String _formatTime(DateTime local) {
+  final hour = local.hour.toString().padLeft(2, '0');
+  final minute = local.minute.toString().padLeft(2, '0');
+  return '$hour:$minute';
 }
