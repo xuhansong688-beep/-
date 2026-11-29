@@ -21,8 +21,8 @@ def app_client():
         test_url = make_conninfo(database_url, options=f"-c search_path={schema}")
         try:
             with psycopg.connect(test_url) as connection:
-                migration = Path(__file__).parents[1] / "migrations" / "001_sync.sql"
-                connection.execute(migration.read_text(encoding="utf-8"))
+                for migration in sorted((Path(__file__).parents[1] / "migrations").glob("*.sql")):
+                    connection.execute(migration.read_text(encoding="utf-8"))
             settings = Settings(test_url, "owner", PasswordHasher().hash("test password"))
             with TestClient(create_app(settings)) as client:
                 yield client

@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from .auth import require_session
+from .reminders import update_schedule
 
 PAGE_SIZE = 100
 
@@ -91,6 +92,8 @@ def _apply(connection, mutation: Mutation) -> dict:
             (mutation.record_id, mutation.kind, version + 1, mutation.delete, Jsonb(payload)),
         )
         connection.execute("INSERT INTO journal_changes (value) VALUES (%s)", (Jsonb(record),))
+        due = mutation.payload.due_at if mutation.payload and mutation.payload.status == "active" else None
+        update_schedule(connection, mutation.kind, mutation.record_id, due)
         result.update(status="applied", record=record)
 
     connection.execute(

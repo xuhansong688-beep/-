@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from fastapi import FastAPI
 
-from . import auth, sync
+from . import auth, reminders, sync
 
 
 @dataclass(frozen=True)
@@ -15,8 +15,10 @@ class Settings:
 
 def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(title="Daynote", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.database_url = settings.database_url
     app.include_router(auth.router(settings.database_url, auth.Account(settings.username, settings.password_hash)))
     app.include_router(sync.router(settings.database_url))
+    app.include_router(reminders.router(settings.database_url))
     return app
 
 

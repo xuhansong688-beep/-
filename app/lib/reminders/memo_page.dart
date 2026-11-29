@@ -1,6 +1,11 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../sync/api.dart';
+import 'reminder_settings.dart';
 
 class MemoPage extends StatefulWidget {
   const MemoPage({super.key});
@@ -18,12 +23,24 @@ class _MemoPageState extends State<MemoPage> {
   );
   final _username = TextEditingController();
   final _password = TextEditingController();
+  final _settings = ReminderSettings();
+  final _isIphone = defaultTargetPlatform == TargetPlatform.iOS;
   DaynoteClient? _client;
   bool _busy = false;
+  bool _pushReady = false;
+  bool _pushEvent = false;
+  bool _openMemoEvent = false;
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    if (_isIphone) _settings.listen(_onPushEvent);
+  }
+
+  @override
   void dispose() {
+    if (_isIphone) _settings.listen(null);
     _endpoint.dispose();
     _username.dispose();
     _password.dispose();
@@ -41,8 +58,13 @@ class _MemoPageState extends State<MemoPage> {
       await action();
     } on DaynoteException catch (error) {
       if (mounted) setState(() => _error = error.message);
+    } on PlatformException {
+      if (mounted) setState(() => _error = '无法获取通知状态，请稍后重试。');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        _drainPushEvents();
+      }
     }
   }
 
@@ -61,14 +83,90 @@ class _MemoPageState extends State<MemoPage> {
     }
     _password.clear();
     setState(() => _client = client);
+    if (_isIphone) {
+      await _enablePush(prompt: false);
+      _openMemoEvent = true;
+    }
   }
 
-  void _signOut() {
-    _client?.close();
+  Future<void> _signOut() async {
+    final client = _client;
+    if (_isIphone && client != null) await _settings.unregister(client);
+    client?.close();
+    if (!mounted) return;
     setState(() {
       _client = null;
+      _pushReady = false;
       _error = null;
     });
+  }
+
+  Future<void> _enablePush({required bool prompt}) async {
+    final client = _client;
+    if (client == null) return;
+    final allowed = await _settings.checkPermission(prompt: prompt);
+    if (allowed) {
+      final registered = await _settings.registerIfReady(client);
+      if (mounted) setState(() => _pushReady = registered);
+    } else {
+      await _settings.unregister(client);
+      if (prompt && mounted) {
+        setState(() => _error = '请在 iPhone 设置中允许「日记与备忘」发送通知。');
+      }
+    }
+  }
+
+  void _onPushEvent(String event) {
+    if (!mounted) return;
+    if (event == 'registrationChanged') _pushEvent = true;
+    if (event == 'memoOpened') _openMemoEvent = true;
+    if (event == 'registrationFailed' && _client != null) {
+      setState(() => _error = 'iPhone 注册推送失败，请核对应用签名和通知设置。');
+    }
+    _drainPushEvents();
+  }
+
+  void _drainPushEvents() {
+    final client = _client;
+    if (client == null || _busy || (!_pushEvent && !_openMemoEvent)) return;
+    unawaited(
+      _run(() async {
+        if (_pushEvent) {
+          _pushEvent = false;
+          final registered = await _settings.registerIfReady(client);
+          if (mounted) setState(() => _pushReady = registered);
+        }
+        if (_openMemoEvent) {
+          _openMemoEvent = false;
+          final id = await _settings.takeOpenedMemo();
+          if (id == null) return;
+          await client.refresh();
+          final memo = client.memos.where((item) => item.id == id).firstOrNull;
+          if (!mounted) return;
+          if (memo == null) {
+            setState(() => _error = '这项备忘已删除或不可用。');
+            return;
+          }
+          await showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(memo.title),
+              content: Text(
+                memo.dueAt == null
+                    ? '未设置时间'
+                    : _formatDate(context, memo.dueAt!),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('关闭'),
+                ),
+              ],
+            ),
+          );
+        }
+      }),
+    );
   }
 
   @override
@@ -88,7 +186,7 @@ class _MemoPageState extends State<MemoPage> {
             IconButton(
               tooltip: '退出登录',
               icon: const Icon(Icons.logout),
-              onPressed: _busy ? null : _signOut,
+              onPressed: _busy ? null : () => _run(_signOut),
             ),
         ],
       ),
@@ -171,6 +269,11 @@ class _MemoPageState extends State<MemoPage> {
         ],
       ),
       const SizedBox(height: 18),
+      if (_isIphone && !_pushReady)
+        TextButton(
+          onPressed: _busy ? null : () => _run(() => _enablePush(prompt: true)),
+          child: const Text('开启 iPhone 提醒'),
+        ),
       if (client.hasPendingEdit)
         TextButton(
           onPressed: _busy ? null : () => _run(client.retryEdit),

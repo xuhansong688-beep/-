@@ -1,6 +1,6 @@
 # 日记与备忘
 
-面向个人的 Windows 和 iPhone 应用。当前开发分支包含私人账户和备忘同步。日记、AI 复盘、课表和通知的范围见[第一版设计](docs/superpowers/specs/2026-11-29-cross-device-journal-design.md)。
+面向个人的 Windows 和 iPhone 应用。当前开发分支包含私人账户、备忘同步和备忘通知的调度。日记、AI 复盘和课表的范围见[第一版设计](docs/superpowers/specs/2026-11-29-cross-device-journal-design.md)。
 
 ## 本地开发
 
@@ -12,16 +12,23 @@ $env:JOURNAL_DATABASE_URL = 'postgresql://USER:PASSWORD@127.0.0.1:5432/DBNAME'
 $env:JOURNAL_USERNAME = 'owner'
 $env:JOURNAL_PASSWORD_HASH = python -c "from argon2 import PasswordHasher; from getpass import getpass; print(PasswordHasher().hash(getpass('App password: ')))"
 psql "$env:JOURNAL_DATABASE_URL" -v ON_ERROR_STOP=1 -f server/migrations/001_sync.sql
+psql "$env:JOURNAL_DATABASE_URL" -v ON_ERROR_STOP=1 -f server/migrations/002_reminders.sql
 python -m uvicorn journal.main:from_environment --factory --host 127.0.0.1 --port 8000
 ```
 
-`001_sync.sql` 对空的数据库执行一次。使用预置用户名和刚才输入的密码登录。Windows 本机开发地址为 `http://127.0.0.1:8000`。不同设备使用同一个 HTTPS 服务地址和私人账户。数据库连接、账户密码和签名材料通过部署环境配置。
+对空的数据库按顺序执行两份 SQL，各执行一次。已有 `001_sync.sql` 结构的数据库只应用 `002_reminders.sql`，它会为已有未到期的备忘安排提醒。使用预置用户名和刚才输入的密码登录。Windows 本机开发地址为 `http://127.0.0.1:8000`。不同设备使用同一个 HTTPS 服务地址和私人账户。数据库连接、账户密码和签名材料通过部署环境配置。
 
 ```powershell
 cd app
 flutter pub get
 flutter run -d windows
 ```
+
+## iPhone 备忘提醒
+
+在 Xcode 的 Runner target 选择具有 Push Notifications 能力的 Apple 开发团队。`APNS_TOPIC` 使用已签名版本的 Bundle ID。Debug 配置使用开发环境，TestFlight 使用生产环境。签名后的 iPhone 应用与 Windows 应用使用同一个 HTTPS 服务地址。首次登录后，在 iPhone 上点击「开启 iPhone 提醒」并授权。
+
+在与 API 共用数据库的服务端进程中设置 `JOURNAL_DATABASE_URL`、`APNS_TEAM_ID`、`APNS_KEY_ID`、`APNS_KEY_FILE`、`APNS_TOPIC`，再运行 `python -m journal.push`。`APNS_KEY_FILE` 指向部署环境中的 Apple `.p8` 私钥文件路径。验证时关闭 iPhone 应用并锁屏，再在 Windows 设置几分钟后的备忘。在到期前改期或取消可核对旧通知是否停止。当前真机签名及端到端投递仍待验证。
 
 ## 测试
 

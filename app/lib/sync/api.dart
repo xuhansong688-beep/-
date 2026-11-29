@@ -103,6 +103,27 @@ class DaynoteClient {
 
   Future<void> retryEdit() => _sync();
 
+  Future<void> registerDevice(
+    String id,
+    String token,
+    String environment,
+  ) async {
+    await _request(
+      'PUT',
+      '/v1/devices/${Uri.encodeComponent(id)}',
+      body: {'token': token, 'environment': environment},
+      expectedStatus: 204,
+    );
+  }
+
+  Future<void> unregisterDevice(String id) async {
+    await _request(
+      'DELETE',
+      '/v1/devices/${Uri.encodeComponent(id)}',
+      expectedStatus: 204,
+    );
+  }
+
   Future<void> _queue(Memo? existing, Map<String, Object?>? payload) {
     if (_pending != null) {
       throw const DaynoteException('请先重试上一条修改。');
@@ -164,31 +185,51 @@ class DaynoteClient {
     String path,
     Map<String, Object?> body,
   ) async {
+    final response = await _request(
+      'POST',
+      path,
+      body: body,
+      expectedStatus: 200,
+    );
     try {
-      final request = http.Request('POST', endpoint.resolve(path))
-        ..followRedirects = false
-        ..headers['content-type'] = 'application/json; charset=utf-8'
-        ..body = jsonEncode(body);
+      return jsonDecode(utf8.decode(response.bodyBytes))
+          as Map<String, dynamic>;
+    } on FormatException {
+      throw const DaynoteException('服务返回了无法读取的内容。');
+    }
+  }
+
+  Future<http.Response> _request(
+    String method,
+    String path, {
+    Map<String, Object?>? body,
+    required int expectedStatus,
+  }) async {
+    try {
+      final request = http.Request(method, endpoint.resolve(path))
+        ..followRedirects = false;
+      if (body != null) {
+        request.body = jsonEncode(body);
+        request.headers['content-type'] = 'application/json; charset=utf-8';
+      }
       if (_token != null) request.headers['authorization'] = 'Bearer $_token';
       final response = await _send(request)
           .timeout(const Duration(seconds: 12));
       if (response.statusCode == 401) {
         throw const DaynoteException('账户、密码或登录状态无效。');
       }
-      if (response.statusCode != 200) {
-        if (response.statusCode == 422 || response.statusCode == 409) {
+      if (response.statusCode != expectedStatus) {
+        if (path == '/v1/sync' &&
+            (response.statusCode == 422 || response.statusCode == 409)) {
           _pending = null;
         }
         throw DaynoteException('服务未接受请求（${response.statusCode}）。');
       }
-      return jsonDecode(utf8.decode(response.bodyBytes))
-          as Map<String, dynamic>;
+      return response;
     } on TimeoutException {
       throw const DaynoteException('连接超时，请稍后重试。');
     } on http.ClientException {
       throw const DaynoteException('连接失败，请检查网络和服务地址。');
-    } on FormatException {
-      throw const DaynoteException('服务返回了无法读取的内容。');
     }
   }
 

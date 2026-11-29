@@ -6,6 +6,32 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  test('the signed-in client registers and removes an iPhone', () async {
+    final calls = <String>[];
+    final transport = MockClient((request) async {
+      if (request.url.path == '/v1/session') {
+        return http.Response('{"token":"test-token"}', 200);
+      }
+      calls.add('${request.method} ${request.url.path}');
+      expect(request.headers['authorization'], 'Bearer test-token');
+      if (request.method == 'PUT') {
+        expect(jsonDecode(request.body), {
+          'token': 'aabb',
+          'environment': 'production',
+        });
+      }
+      return http.Response('', 204);
+    });
+    final client = DaynoteClient(
+      Uri.parse('https://example.test'),
+      transport: transport,
+    );
+    await client.signIn('owner', 'test password');
+    await client.registerDevice('phone-id', 'aabb', 'production');
+    await client.unregisterDevice('phone-id');
+    expect(calls, ['PUT /v1/devices/phone-id', 'DELETE /v1/devices/phone-id']);
+  });
+
   test('a memo is visible after syncing a second client', () async {
     final changes = <Map<String, Object?>>[];
     final transport = MockClient((request) async {
