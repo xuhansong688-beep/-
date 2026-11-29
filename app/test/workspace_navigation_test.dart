@@ -1,8 +1,20 @@
+import 'package:daynote/reminders/memo_page.dart';
 import 'package:daynote/workspace_navigation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('the signed-out screen does not expose local journal content', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: MemoPage()));
+
+    expect(find.text('登录私人账户'), findsOneWidget);
+    expect(find.text('打开本机日记'), findsNothing);
+    expect(find.text('日记正文'), findsNothing);
+    expect(find.byType(WorkspaceNavigation), findsNothing);
+  });
+
   for (final bottom in [false, true]) {
     testWidgets(
       'switches between peer destinations with bottom navigation $bottom',

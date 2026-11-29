@@ -110,18 +110,8 @@ class _MemoPageState extends State<MemoPage> {
     });
   }
 
-  JournalStore _createJournalStore() {
-    final client = _client;
-    final endpoint = client?.endpoint ?? Uri.tryParse(_endpoint.text.trim());
-    if (endpoint == null ||
-        !endpoint.hasAuthority ||
-        (endpoint.scheme != 'https' && endpoint.scheme != 'http')) {
-      throw const DaynoteException('请输入已登录过的服务地址。');
-    }
-    final file = JournalStore.fileFor(endpoint, _username.text.trim());
-    if (client == null && !file.existsSync()) {
-      throw const DaynoteException('此账户还没有本机日记。请先联网登录并打开日记。');
-    }
+  JournalStore _createJournalStore(DaynoteClient client) {
+    final file = JournalStore.fileFor(client.endpoint, _username.text.trim());
     try {
       file.parent.createSync(recursive: true);
       return JournalStore(file.path);
@@ -130,16 +120,12 @@ class _MemoPageState extends State<MemoPage> {
     }
   }
 
-  Future<void> _openLocalJournal() async {
-    final store = _createJournalStore();
-    await Navigator.of(
-      context,
-    ).push<void>(MaterialPageRoute(builder: (_) => JournalPage(store: store)));
-  }
-
   Future<void> _selectTab(WorkspaceTab tab) async {
-    if (tab == _selectedTab) return;
-    if (tab == WorkspaceTab.journal) _journalStore ??= _createJournalStore();
+    final client = _client;
+    if (client == null || tab == _selectedTab) return;
+    if (tab == WorkspaceTab.journal) {
+      _journalStore ??= _createJournalStore(client);
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _selectedTab = tab);
   }
@@ -324,10 +310,6 @@ class _MemoPageState extends State<MemoPage> {
     FilledButton(
       onPressed: _busy ? null : () => _run(_signIn),
       child: const Text('登录'),
-    ),
-    TextButton(
-      onPressed: _busy ? null : () => _run(_openLocalJournal),
-      child: const Text('打开本机日记'),
     ),
   ];
 
