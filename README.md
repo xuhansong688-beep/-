@@ -7,16 +7,36 @@
 需要 Python 3.12 或更新版本、PostgreSQL 和与 `app/pubspec.yaml` 匹配的 Flutter SDK。为应用准备一个空的 PostgreSQL 数据库，在仓库根目录执行：
 
 ```powershell
-python -m pip install -e './server[dev]'
+$python = if (Test-Path '.local-tools/python/Scripts/python.exe') {
+    (Resolve-Path '.local-tools/python/Scripts/python.exe').Path
+} else {
+    'python'
+}
+& $python -m pip install -e './server[dev]'
 $env:JOURNAL_DATABASE_URL = 'postgresql://USER:PASSWORD@127.0.0.1:5432/DBNAME'
 $env:JOURNAL_USERNAME = 'owner'
-$env:JOURNAL_PASSWORD_HASH = python -c "from argon2 import PasswordHasher; from getpass import getpass; print(PasswordHasher().hash(getpass('App password: ')))"
-psql "$env:JOURNAL_DATABASE_URL" -v ON_ERROR_STOP=1 -f server/migrations/001_sync.sql
-psql "$env:JOURNAL_DATABASE_URL" -v ON_ERROR_STOP=1 -f server/migrations/002_reminders.sql
-python -m uvicorn journal.main:from_environment --factory --host 127.0.0.1 --port 8000
+$env:JOURNAL_PASSWORD_HASH = & $python -c "from argon2 import PasswordHasher; from getpass import getpass; print(PasswordHasher().hash(getpass('App password: ')))"
 ```
 
-对空的数据库按顺序执行两份 SQL，各执行一次。已有 `001_sync.sql` 结构的数据库只应用 `002_reminders.sql`，它会为已有未到期的备忘安排提醒。使用预置用户名和刚才输入的密码登录。Windows 本机开发地址为 `http://127.0.0.1:8000`。不同设备使用同一个 HTTPS 服务地址和私人账户。数据库连接、账户密码和签名材料通过部署环境配置。
+先启动 PostgreSQL，并把连接地址里的 USER、PASSWORD、端口和 DBNAME 换成实际值。下面的命令在已创建的空数据库里应用两份 SQL，不需要 psql。在同一个 PowerShell 窗口运行：
+
+```powershell
+@'
+import os
+from pathlib import Path
+import psycopg
+
+with psycopg.connect(os.environ['JOURNAL_DATABASE_URL']) as db:
+    for name in ('001_sync.sql', '002_reminders.sql'):
+        db.execute((Path('server/migrations') / name).read_text(encoding='utf-8'))
+print('Database initialized')
+'@ | & $python -
+if ($LASTEXITCODE -eq 0) {
+    & $python -m uvicorn journal.main:from_environment --factory --host 127.0.0.1 --port 8000
+}
+```
+
+出现 Database initialized 就表示表已建好。数据库初始化只需做一次，之后用同一组环境变量直接启动 Uvicorn。如果已有 001_sync.sql 创建的表，把循环中的文件列表改为只含 002_reminders.sql。 使用预置用户名和刚才输入的密码登录。Windows 本机开发地址为 `http://127.0.0.1:8000`。不同设备使用同一个 HTTPS 服务地址和私人账户。数据库连接、账户密码和签名材料通过部署环境配置。
 
 ```powershell
 cd app
