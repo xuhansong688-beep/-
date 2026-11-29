@@ -1,6 +1,6 @@
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Literal, Protocol
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -21,6 +21,7 @@ TONES = {
     "teacher": "有条理地引导对方思考，像耐心的老师",
     "partner": "温柔体贴，像关心对方的伴侣",
 }
+DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 
 
 class ReviewModel(Protocol):
@@ -33,7 +34,7 @@ class ReviewModel(Protocol):
 class ChatCompletions:
     base_url: str
     model: str
-    api_key: str
+    api_key: str = field(repr=False)
 
     @property
     def provider(self) -> str:
@@ -42,14 +43,21 @@ class ChatCompletions:
 
     def complete(self, messages: list[dict[str, str]]) -> str:
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        payload: dict[str, object] = {"model": self.model, "messages": messages}
+        if urlsplit(self.base_url).hostname == "api.deepseek.com":
+            payload.update(thinking={"type": "disabled"}, max_tokens=1200)
         with httpx.Client(timeout=httpx.Timeout(30, connect=5), follow_redirects=False) as client:
             response = client.post(f"{self.base_url.rstrip('/')}/chat/completions", headers=headers,
-                                   json={"model": self.model, "messages": messages})
+                                   json=payload)
             response.raise_for_status()
             return response.json()["choices"][0]["message"]["content"]
 
 
 def model_from_environment() -> ReviewModel | None:
+    if os.getenv("JOURNAL_AI_PROVIDER", "").strip().lower() == "deepseek":
+        key = os.getenv("DEEPSEEK_API_KEY", "").strip()
+        model = os.getenv("DEEPSEEK_MODEL", "").strip() or "deepseek-flash"
+        return ChatCompletions(DEEPSEEK_BASE_URL, model, key) if key else None
     base_url = os.getenv("JOURNAL_AI_BASE_URL", "").strip()
     model = os.getenv("JOURNAL_AI_MODEL", "").strip()
     key = os.getenv("JOURNAL_AI_API_KEY", "").strip()

@@ -62,6 +62,14 @@ flutter run -d windows
 
 ## 配置 AI 复盘
 
+Windows 本地用户可启动 DeepSeek 版后端：
+
+```powershell
+& .\scripts\start-deepseek.ps1
+```
+
+首次启动时粘贴从 [DeepSeek API 控制台](https://platform.deepseek.com/api_keys)创建的密钥。脚本通过模型列表验证密钥，把它加密保存在当前 Windows 用户的本地配置中。以后运行同一条命令即可。更换密钥时加 `-ChangeKey`。默认使用 `deepseek-flash`。部署时也可直接设置 `JOURNAL_AI_PROVIDER=deepseek` 和 `DEEPSEEK_API_KEY`。 [DeepSeek 官方接入说明](https://api-docs.deepseek.com/zh-cn/)
+
 后端支持 Chat Completions 兼容接口。启动后端前设置 `JOURNAL_AI_BASE_URL`（接口根地址，例如 `https://api.example.com/v1`）、`JOURNAL_AI_MODEL` 和 `JOURNAL_AI_API_KEY`。密钥由服务端环境读取。回环地址上的本地模型可以省略密钥。
 
 首次复盘会显示配置的服务地址，明确同意后才发送这篇日记、同日提醒和复盘对话。可以在复盘页撤回授权。未配置 AI 或模型回复失败时，已经保存的日记仍可继续编辑。
