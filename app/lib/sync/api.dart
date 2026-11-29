@@ -1,0 +1,200 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
+
+class Memo {
+  const Memo(this.id, this.version, this.title, this.dueAt, this.timeZone);
+
+  final String id;
+  final int version;
+  final String title;
+  final DateTime? dueAt;
+  final String timeZone;
+
+  factory Memo.fromRecord(Map<String, dynamic> record) {
+    final payload = record['payload'] as Map<String, dynamic>;
+    final dueAt = payload['due_at'] as String?;
+    return Memo(
+      record['record_id'] as String,
+      record['version'] as int,
+      payload['title'] as String,
+      dueAt == null ? null : DateTime.parse(dueAt),
+      payload['time_zone'] as String,
+    );
+  }
+}
+
+class DaynoteException implements Exception {
+  const DaynoteException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class DaynoteClient {
+  DaynoteClient(this.endpoint, {http.Client? transport})
+    : _transport = transport ?? http.Client() {
+    final loopback = const {
+      'localhost',
+      '127.0.0.1',
+      '::1',
+    }.contains(endpoint.host);
+    if (endpoint.host.isEmpty ||
+        endpoint.userInfo.isNotEmpty ||
+        (endpoint.scheme != 'https' &&
+            !(endpoint.scheme == 'http' && loopback))) {
+      throw const DaynoteException('请输入 HTTPS 服务地址。');
+    }
+  }
+
+  final Uri endpoint;
+  final http.Client _transport;
+  final _memos = <String, Memo>{};
+  final _seenVersions = <String, int>{};
+  String? _token;
+  int _cursor = 0;
+  Map<String, Object?>? _pending;
+
+  bool get hasPendingEdit => _pending != null;
+
+  List<Memo> get memos {
+    return _memos.values.toList()..sort((first, second) {
+      final firstDue = first.dueAt;
+      final secondDue = second.dueAt;
+      if (firstDue != null && secondDue != null) {
+        final byTime = firstDue.compareTo(secondDue);
+        if (byTime != 0) return byTime;
+      } else if (firstDue != null || secondDue != null) {
+        return firstDue == null ? 1 : -1;
+      }
+      return first.title.compareTo(second.title);
+    });
+  }
+
+  Future<void> signIn(String username, String password) async {
+    final response = await _post('/v1/session', {
+      'username': username,
+      'password': password,
+    });
+    _token = response['token'] as String;
+  }
+
+  Future<void> refresh() => _sync();
+
+  Future<void> saveMemo({
+    required String title,
+    required String timeZone,
+    DateTime? dueAt,
+    Memo? existing,
+  }) {
+    return _queue(existing, {
+      'title': title.trim(),
+      'due_at': dueAt?.toUtc().toIso8601String(),
+      'time_zone': timeZone,
+      'status': 'active',
+    });
+  }
+
+  Future<void> deleteMemo(Memo memo) => _queue(memo, null);
+
+  Future<void> retryEdit() => _sync();
+
+  Future<void> _queue(Memo? existing, Map<String, Object?>? payload) {
+    if (_pending != null) {
+      throw const DaynoteException('请先重试上一条修改。');
+    }
+    _pending = {
+      'operation_id': const Uuid().v4(),
+      'record_id': existing?.id ?? const Uuid().v4(),
+      'kind': 'memo',
+      'base_version': existing?.version ?? 0,
+      'payload': payload,
+      'delete': payload == null,
+    };
+    return _sync();
+  }
+
+  Future<void> _sync() async {
+    var hasMore = true;
+    var conflict = false;
+    while (hasMore) {
+      final pending = _pending;
+      final response = await _post('/v1/sync', {
+        'cursor': _cursor,
+        'mutations': [?pending],
+      });
+      for (final change
+          in (response['changes'] as List).cast<Map<String, dynamic>>()) {
+        _applyRecord(change);
+      }
+      if (pending != null) {
+        final result =
+            (response['results'] as List).single as Map<String, dynamic>;
+        final record = result['record'] as Map<String, dynamic>?;
+        if (record != null) _applyRecord(record);
+        conflict = result['status'] == 'conflict';
+        _pending = null;
+      }
+      _cursor = response['cursor'] as int;
+      hasMore = response['has_more'] as bool;
+    }
+    if (conflict) {
+      throw const DaynoteException('另一台设备已更新这项备忘。请查看最新内容后再修改。');
+    }
+  }
+
+  void _applyRecord(Map<String, dynamic> record) {
+    final id = record['record_id'] as String;
+    final version = record['version'] as int;
+    if (version <= (_seenVersions[id] ?? 0)) return;
+    if (record['kind'] != 'memo') return;
+    if (record['deleted'] as bool) {
+      _memos.remove(id);
+    } else {
+      _memos[id] = Memo.fromRecord(record);
+    }
+    _seenVersions[id] = version;
+  }
+
+  Future<Map<String, dynamic>> _post(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    try {
+      final request = http.Request('POST', endpoint.resolve(path))
+        ..followRedirects = false
+        ..headers['content-type'] = 'application/json; charset=utf-8'
+        ..body = jsonEncode(body);
+      if (_token != null) request.headers['authorization'] = 'Bearer $_token';
+      final response = await _send(request)
+          .timeout(const Duration(seconds: 12));
+      if (response.statusCode == 401) {
+        throw const DaynoteException('账户、密码或登录状态无效。');
+      }
+      if (response.statusCode != 200) {
+        if (response.statusCode == 422 || response.statusCode == 409) {
+          _pending = null;
+        }
+        throw DaynoteException('服务未接受请求（${response.statusCode}）。');
+      }
+      return jsonDecode(utf8.decode(response.bodyBytes))
+          as Map<String, dynamic>;
+    } on TimeoutException {
+      throw const DaynoteException('连接超时，请稍后重试。');
+    } on http.ClientException {
+      throw const DaynoteException('连接失败，请检查网络和服务地址。');
+    } on FormatException {
+      throw const DaynoteException('服务返回了无法读取的内容。');
+    }
+  }
+
+  Future<http.Response> _send(http.Request request) async {
+    return http.Response.fromStream(await _transport.send(request));
+  }
+
+  void close() => _transport.close();
+}

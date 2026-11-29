@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "daynote-server"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "argon2-cffi>=25,<26",
+    "fastapi>=0.165,<0.166",
+    "psycopg[binary]>=3.3,<4",
+    "tzdata",
+    "uvicorn>=0.55,<0.56",
+]
+
+[project.optional-dependencies]
+dev = ["httpx2", "pytest>=9,<10"]
+
+[tool.setuptools.packages.find]
+include = ["journal*"]

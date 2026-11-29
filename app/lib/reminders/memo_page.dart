@@ -1,0 +1,355 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../sync/api.dart';
+
+class MemoPage extends StatefulWidget {
+  const MemoPage({super.key});
+
+  @override
+  State<MemoPage> createState() => _MemoPageState();
+}
+
+class _MemoPageState extends State<MemoPage> {
+  final _endpoint = TextEditingController(
+    text: const String.fromEnvironment(
+      'DAYNOTE_URL',
+      defaultValue: 'http://127.0.0.1:8000',
+    ),
+  );
+  final _username = TextEditingController();
+  final _password = TextEditingController();
+  DaynoteClient? _client;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _endpoint.dispose();
+    _username.dispose();
+    _password.dispose();
+    _client?.close();
+    super.dispose();
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } on DaynoteException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _signIn() async {
+    final client = DaynoteClient(Uri.tryParse(_endpoint.text.trim()) ?? Uri());
+    try {
+      await client.signIn(_username.text.trim(), _password.text);
+      await client.refresh();
+    } catch (_) {
+      client.close();
+      rethrow;
+    }
+    if (!mounted) {
+      client.close();
+      return;
+    }
+    _password.clear();
+    setState(() => _client = client);
+  }
+
+  void _signOut() {
+    _client?.close();
+    setState(() {
+      _client = null;
+      _error = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final client = _client;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('日记与备忘'),
+        actions: [
+          if (client != null)
+            IconButton(
+              tooltip: '同步备忘',
+              icon: const Icon(Icons.sync),
+              onPressed: _busy ? null : () => _run(client.refresh),
+            ),
+          if (client != null)
+            IconButton(
+              tooltip: '退出登录',
+              icon: const Icon(Icons.logout),
+              onPressed: _busy ? null : _signOut,
+            ),
+        ],
+      ),
+      body: SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: client == null ? 460 : 760),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(22, 28, 22, 48),
+              children: [
+                if (_busy) const LinearProgressIndicator(),
+                if (_error case final error?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16, top: 16),
+                    child: Text(
+                      error,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
+                if (client == null)
+                  ..._signInFields()
+                else
+                  ..._memoList(context, client),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _signInFields() => [
+    Text('登录私人账户', style: Theme.of(context).textTheme.headlineSmall),
+    const SizedBox(height: 22),
+    TextField(
+      controller: _endpoint,
+      enabled: !_busy,
+      keyboardType: TextInputType.url,
+      decoration: const InputDecoration(labelText: '服务地址'),
+    ),
+    const SizedBox(height: 14),
+    TextField(
+      controller: _username,
+      enabled: !_busy,
+      decoration: const InputDecoration(labelText: '用户名'),
+    ),
+    const SizedBox(height: 14),
+    TextField(
+      controller: _password,
+      enabled: !_busy,
+      obscureText: true,
+      decoration: const InputDecoration(labelText: '密码'),
+      onSubmitted: (_) => _run(_signIn),
+    ),
+    const SizedBox(height: 18),
+    FilledButton(
+      onPressed: _busy ? null : () => _run(_signIn),
+      child: const Text('登录'),
+    ),
+  ];
+
+  List<Widget> _memoList(BuildContext context, DaynoteClient client) {
+    final editDisabled = _busy || client.hasPendingEdit;
+    return [
+      Wrap(
+        spacing: 20,
+        runSpacing: 12,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text('备忘', style: Theme.of(context).textTheme.headlineMedium),
+          FilledButton.icon(
+            onPressed: editDisabled ? null : () => _edit(client),
+            icon: const Icon(Icons.add),
+            label: const Text('新建备忘'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 18),
+      if (client.hasPendingEdit)
+        TextButton(
+          onPressed: _busy ? null : () => _run(client.retryEdit),
+          child: const Text('重试同步修改'),
+        ),
+      if (client.memos.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 28),
+          child: Text('暂无备忘'),
+        ),
+      for (final memo in client.memos)
+        Card(
+          child: ListTile(
+            leading: Icon(memo.dueAt == null ? Icons.notes : Icons.schedule),
+            title: Text(memo.title),
+            subtitle: Text(
+              memo.dueAt == null ? '未设置时间' : _formatDate(context, memo.dueAt!),
+            ),
+            onTap: editDisabled ? null : () => _edit(client, memo),
+            trailing: IconButton(
+              tooltip: '删除备忘',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: editDisabled
+                  ? null
+                  : () => _confirmDelete(client, memo),
+            ),
+          ),
+        ),
+    ];
+  }
+
+  Future<void> _edit(DaynoteClient client, [Memo? memo]) async {
+    final draft = await showDialog<_MemoDraft>(
+      context: context,
+      builder: (context) => _MemoEditor(memo),
+    );
+    if (draft == null || !mounted) return;
+    await _run(
+      () => client.saveMemo(
+        title: draft.title,
+        dueAt: draft.dueAt,
+        existing: memo,
+        timeZone:
+            memo?.timeZone ??
+            const String.fromEnvironment(
+              'DAYNOTE_TIME_ZONE',
+              defaultValue: 'UTC',
+            ),
+      ),
+    );
+  }
+
+  Future<void> _confirmDelete(DaynoteClient client, Memo memo) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('删除备忘？'),
+        content: Text(memo.title),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) await _run(() => client.deleteMemo(memo));
+  }
+}
+
+class _MemoDraft {
+  const _MemoDraft(this.title, this.dueAt);
+
+  final String title;
+  final DateTime? dueAt;
+}
+
+class _MemoEditor extends StatefulWidget {
+  const _MemoEditor(this.memo);
+
+  final Memo? memo;
+
+  @override
+  State<_MemoEditor> createState() => _MemoEditorState();
+}
+
+class _MemoEditorState extends State<_MemoEditor> {
+  late final TextEditingController _title = TextEditingController(
+    text: widget.memo?.title,
+  );
+  late DateTime? _dueAt = widget.memo?.dueAt?.toLocal();
+
+  @override
+  void dispose() {
+    _title.dispose();
+    super.dispose();
+  }
+
+  Future<void> _selectTime() async {
+    final now = DateTime.now();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _dueAt ?? now,
+      firstDate: DateTime(1970),
+      lastDate: DateTime(2100, 12, 31),
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_dueAt ?? now),
+    );
+    if (time == null || !mounted) return;
+    setState(
+      () => _dueAt = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        time.hour,
+        time.minute,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.memo == null ? '新建备忘' : '编辑备忘'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _title,
+              onChanged: (_) => setState(() {}),
+              maxLength: 1000,
+              decoration: const InputDecoration(labelText: '要记住的事'),
+            ),
+            TextButton.icon(
+              onPressed: _selectTime,
+              icon: const Icon(Icons.schedule),
+              label: Text(
+                _dueAt == null ? '设置时间' : _formatDate(context, _dueAt!),
+              ),
+            ),
+            if (_dueAt != null)
+              TextButton(
+                onPressed: () => setState(() => _dueAt = null),
+                child: const Text('清除时间'),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _title.text.trim().isEmpty
+              ? null
+              : () => Navigator.pop(
+                  context,
+                  _MemoDraft(_title.text.trim(), _dueAt),
+                ),
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
+}
+
+String _formatDate(BuildContext context, DateTime value) {
+  final local = value.toLocal();
+  final date = MaterialLocalizations.of(context).formatShortDate(local);
+  return '$date  ${TimeOfDay.fromDateTime(local).format(context)}';
+}
