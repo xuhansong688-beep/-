@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -365,20 +366,15 @@ class MemoEditor extends StatefulWidget {
 }
 
 class _MemoEditorState extends State<MemoEditor> {
-  static final _timePattern = RegExp(r'^([01]?\d|2[0-3]):([0-5]\d)$');
-
   late final TextEditingController _title = TextEditingController(
     text: widget.memo?.title,
   );
   late DateTime? _date = widget.memo?.dueAt?.toLocal();
-  late final TextEditingController _time = TextEditingController(
-    text: _date == null ? '' : _formatTime(_date!),
-  );
+  late TimeOfDay? _time = _date == null ? null : TimeOfDay.fromDateTime(_date!);
 
   @override
   void dispose() {
     _title.dispose();
-    _time.dispose();
     super.dispose();
   }
 
@@ -397,26 +393,36 @@ class _MemoEditorState extends State<MemoEditor> {
       confirmText: '确定',
     );
     if (date == null || !mounted) return;
-    setState(() => _date = date);
+    setState(() {
+      _time ??= _suggestedTime(date);
+      _date = date;
+    });
+  }
+
+  TimeOfDay _suggestedTime(DateTime date) {
+    final now = DateTime.now();
+    if (!DateUtils.isSameDay(date, now)) {
+      return const TimeOfDay(hour: 9, minute: 0);
+    }
+    final next = now.add(const Duration(minutes: 1));
+    return DateUtils.isSameDay(next, date)
+        ? TimeOfDay.fromDateTime(next)
+        : const TimeOfDay(hour: 23, minute: 59);
+  }
+
+  void _save() {
+    final date = _date;
+    final time = _time;
+    final dueAt = date == null || time == null
+        ? null
+        : DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    Navigator.pop(context, MemoDraft(_title.text.trim(), dueAt));
   }
 
   @override
   Widget build(BuildContext context) {
-    final time = _time.text.trim().replaceAll('：', ':');
-    final parts = _timePattern.firstMatch(time);
     final date = _date;
-    final hasSchedule = date != null || time.isNotEmpty;
-    final dueAt = date == null || parts == null
-        ? null
-        : DateTime(
-            date.year,
-            date.month,
-            date.day,
-            int.parse(parts[1]!),
-            int.parse(parts[2]!),
-          );
-    final canSave =
-        _title.text.trim().isNotEmpty && (!hasSchedule || dueAt != null);
+    final time = _time;
     return AlertDialog(
       title: Text(widget.memo == null ? '新建备忘' : '编辑备忘'),
       scrollable: true,
@@ -441,30 +447,41 @@ class _MemoEditorState extends State<MemoEditor> {
                     : '日期 ${MaterialLocalizations.of(context).formatShortDate(date)}',
               ),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('memo-reminder-time'),
-              controller: _time,
-              keyboardType: TextInputType.datetime,
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                labelText: '提醒时间（24 小时制）',
-                hintText: '例如 14:30',
-                prefixIcon: const Icon(Icons.schedule),
-                helperText: date != null && time.isEmpty ? '请输入小时和分钟' : null,
-                errorText: time.isNotEmpty && parts == null
-                    ? '请输入有效时间，例如 14:30'
-                    : null,
+            if (date != null && time != null) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: _TimeWheel(
+                      label: '小时',
+                      wheelKey: const Key('memo-reminder-hour'),
+                      count: 24,
+                      value: time.hour,
+                      onChanged: (hour) =>
+                          _time = TimeOfDay(hour: hour, minute: _time!.minute),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _TimeWheel(
+                      label: '分钟',
+                      wheelKey: const Key('memo-reminder-minute'),
+                      count: 60,
+                      value: time.minute,
+                      onChanged: (minute) =>
+                          _time = TimeOfDay(hour: _time!.hour, minute: minute),
+                    ),
+                  ),
+                ],
               ),
-            ),
-            if (hasSchedule)
               TextButton(
                 onPressed: () => setState(() {
                   _date = null;
-                  _time.clear();
+                  _time = null;
                 }),
                 child: const Text('清除提醒'),
               ),
+            ],
           ],
         ),
       ),
@@ -474,11 +491,93 @@ class _MemoEditorState extends State<MemoEditor> {
           child: const Text('取消'),
         ),
         FilledButton(
-          onPressed: canSave
-              ? () =>
-                    Navigator.pop(context, MemoDraft(_title.text.trim(), dueAt))
-              : null,
+          onPressed: _title.text.trim().isEmpty ? null : _save,
           child: const Text('保存'),
+        ),
+      ],
+    );
+  }
+}
+
+class _TimeWheel extends StatefulWidget {
+  const _TimeWheel({
+    required this.label,
+    required this.wheelKey,
+    required this.count,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final Key wheelKey;
+  final int count;
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  State<_TimeWheel> createState() => _TimeWheelState();
+}
+
+class _TimeWheelState extends State<_TimeWheel> {
+  static const double _itemExtent = 34;
+  late final _controller = FixedExtentScrollController(
+    initialItem: widget.value,
+    keepScrollOffset: false,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final behavior = ScrollConfiguration.of(context);
+    return Column(
+      children: [
+        Text(widget.label, style: theme.textTheme.labelLarge),
+        SizedBox(
+          height: _itemExtent * 3,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Container(
+                height: _itemExtent,
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              Semantics(
+                label: widget.label,
+                child: ListWheelScrollView.useDelegate(
+                  key: widget.wheelKey,
+                  controller: _controller,
+                  itemExtent: _itemExtent,
+                  overAndUnderCenterOpacity: 0.5,
+                  scrollBehavior: behavior.copyWith(
+                    dragDevices: {
+                      ...behavior.dragDevices,
+                      PointerDeviceKind.mouse,
+                    },
+                    physics: const FixedExtentScrollPhysics(),
+                  ),
+                  onSelectedItemChanged: widget.onChanged,
+                  childDelegate: ListWheelChildBuilderDelegate(
+                    childCount: widget.count,
+                    builder: (context, index) => Center(
+                      child: Text(
+                        index.toString().padLeft(2, '0'),
+                        style: theme.textTheme.titleMedium,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
