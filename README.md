@@ -2,6 +2,8 @@
 
 面向个人的 Windows 和 iPhone 应用。当前开发分支包含私人账户、备忘同步、备忘通知调度和日记草稿。AI 复盘、日记通知和课表的范围见[第一版设计](docs/superpowers/specs/2026-11-29-cross-device-journal-design.md)。
 
+还在酝酿的功能记在[产品点子清单](docs/ideas.md)。
+
 ## 本地开发
 
 需要 Python 3.12 或更新版本、PostgreSQL 和与 `app/pubspec.yaml` 匹配的 Flutter SDK。为应用准备一个空的 PostgreSQL 数据库，在仓库根目录执行：
