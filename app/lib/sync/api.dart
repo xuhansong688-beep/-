@@ -70,6 +70,8 @@ class DaynoteClient {
   final Uri endpoint;
   final http.Client _transport;
   final _memos = <String, Memo>{};
+  final _memoChanges = StreamController<void>.broadcast();
+  Stream<void> get memoChanges => _memoChanges.stream;
   final _seenVersions = <String, int>{};
   String? _token;
   int _cursor = 0;
@@ -309,6 +311,7 @@ class DaynoteClient {
       _memos[id] = Memo.fromRecord(record);
     }
     _seenVersions[id] = version;
+    if (!_memoChanges.isClosed) _memoChanges.add(null);
   }
 
   Future<Map<String, dynamic>> _post(String path, Map<String, Object?> body) =>
@@ -372,5 +375,8 @@ class DaynoteClient {
     return http.Response.fromStream(await _transport.send(request));
   }
 
-  void close() => _transport.close();
+  void close() {
+    _transport.close();
+    unawaited(_memoChanges.close());
+  }
 }

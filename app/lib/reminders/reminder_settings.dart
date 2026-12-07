@@ -3,7 +3,12 @@ import 'package:flutter/services.dart';
 import '../sync/api.dart';
 
 class ReminderSettings {
-  static const _channel = MethodChannel('daynote/push');
+  const ReminderSettings({bool windows = false})
+    : _channel = windows
+          ? const MethodChannel('daynote/windows-reminders')
+          : const MethodChannel('daynote/push');
+
+  final MethodChannel _channel;
 
   void listen(void Function(String)? handler) {
     _channel.setMethodCallHandler(
@@ -42,4 +47,12 @@ class ReminderSettings {
 
   Future<String?> takeOpenedMemo() =>
       _channel.invokeMethod<String>('takeOpenedMemo');
+
+  Future<void> showMemo(String id) =>
+      _channel.invokeMethod<void>('showMemo', id);
+
+  Future<void> dismissMemo(String id) =>
+      _channel.invokeMethod<void>('dismissMemo', id);
+
+  Future<void> clearMemos() => _channel.invokeMethod<void>('clearMemos');
 }
