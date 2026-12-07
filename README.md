@@ -46,6 +46,16 @@ flutter pub get
 flutter run -d windows
 ```
 
+## 从桌面打开 Daynote
+
+已有 Windows 发布版和 `.local-tools/daynote-local/start-daynote.ps1` 时，在项目根目录执行一次：
+
+```powershell
+& .\scripts\open-daynote.ps1 -InstallShortcut
+```
+
+以后双击桌面上的「打开 Daynote」。快捷方式会复用已启动的本机后端，或在后台启动 PostgreSQL 和后端，准备好后打开应用。首次需要由快捷方式启动后端时，按弹窗输入平时登录 Daynote 用的密码。快捷方式会加密保存密码的校验值，以便后续启动。进入应用后仍需正常登录。启动失败时可查看 `.local-tools/daynote-local/desktop-backend.err.log`。
+
 ## 日记草稿
 
 登录后，Windows 左侧和 iPhone 底部都有「日记」和「提醒」入口。日记页的「当天提醒」可以收起，勾选和取消勾选会同步更新提醒页里的同一条事项。
