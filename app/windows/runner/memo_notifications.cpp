@@ -2,14 +2,24 @@
 
 #include <shellapi.h>
 
-#include <utility>
+#include <algorithm>
+#include <chrono>
 
 #include "resource.h"
 
 namespace {
 
 constexpr UINT kNotificationEvent = WM_APP + 1;
+constexpr UINT_PTR kReminderTimer = 0xD411;
 constexpr auto kAppName = L"Daynote";
+constexpr auto kTestMemo = "__daynote_test__";
+constexpr int64_t kGraceMs = 10 * 60 * 1000;
+
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
 
 NOTIFYICONDATAW NotificationData(HWND window, UINT id) {
   NOTIFYICONDATAW data{};
@@ -30,20 +40,28 @@ MemoNotifications::MemoNotifications(HWND window,
                &flutter::StandardMethodCodec::GetInstance()) {
   channel_.SetMethodCallHandler([this](const auto& call, auto result) {
     const auto& method = call.method_name();
-    if (method == "showMemo" || method == "dismissMemo") {
-      const auto* id = call.arguments()
-                           ? std::get_if<std::string>(call.arguments())
-                           : nullptr;
-      if (!id || id->empty()) {
-        result->Error("invalid_memo", "A memo ID is required.");
-      } else if (method == "dismissMemo") {
-        Dismiss(*id);
-        result->Success();
-      } else if (Show(*id)) {
-        result->Success();
-      } else {
-        result->Error("notification_failed", "Windows rejected the notification.");
+    if (method == "setMemoSchedule") {
+      const auto* args = call.arguments()
+                             ? std::get_if<flutter::EncodableMap>(call.arguments())
+                             : nullptr;
+      if (!args) {
+        result->Error("invalid_schedule", "A map of memo times is required.");
+        return;
       }
+      std::map<std::string, int64_t> schedule;
+      for (const auto& entry : *args) {
+        const auto* id = std::get_if<std::string>(&entry.first);
+        const auto* time = std::get_if<int64_t>(&entry.second);
+        if (id && time) schedule.emplace(*id, *time);
+      }
+      SetSchedule(std::move(schedule));
+      result->Success();
+    } else if (method == "testMemoNotification") {
+      Dismiss(kTestMemo);
+      test_timeout_.reset();
+      test_due_ = NowMs() + 5000;
+      CheckDue();
+      result->Success();
     } else if (method == "clearMemos") {
       Clear();
       result->Success();
@@ -65,6 +83,60 @@ MemoNotifications::~MemoNotifications() {
   Clear();
 }
 
+void MemoNotifications::SetSchedule(std::map<std::string, int64_t> schedule) {
+  if (!started_at_) started_at_ = NowMs();
+  for (const auto& entry : schedule_) {
+    const auto new_time = schedule.find(entry.first);
+    if (new_time == schedule.end() || new_time->second != entry.second) {
+      Dismiss(entry.first);
+    }
+  }
+  schedule_ = std::move(schedule);
+  CheckDue();
+}
+
+void MemoNotifications::CheckDue() {
+  KillTimer(window_, kReminderTimer);
+  const auto now = NowMs();
+  std::optional<int64_t> next;
+  const auto consider = [&next](int64_t time) {
+    if (!next || time < *next) next = time;
+  };
+
+  for (const auto& entry : schedule_) {
+    if (entry.second < *started_at_ || sent_.count(entry)) continue;
+    if (entry.second > now) {
+      consider(entry.second);
+    } else if (now - entry.second <= kGraceMs) {
+      sent_.insert(entry);
+      if (!Show(entry.first)) channel_.InvokeMethod("memoNotificationFailed", nullptr);
+    }
+  }
+  if (test_due_ && *test_due_ <= now) {
+    test_due_.reset();
+    test_timeout_ = now + 15000;
+    if (!Show(kTestMemo)) FinishTest(false);
+  }
+  if (test_timeout_ && *test_timeout_ <= now) FinishTest(false);
+  if (test_due_) consider(*test_due_);
+  if (test_timeout_) consider(*test_timeout_);
+  if (next) {
+    const auto interval = std::clamp<int64_t>(*next - now, 10, 30000);
+    if (!SetTimer(window_, kReminderTimer, static_cast<UINT>(interval), nullptr)) {
+      if (test_due_ || test_timeout_) FinishTest(false);
+      channel_.InvokeMethod("memoNotificationFailed", nullptr);
+    }
+  }
+}
+
+void MemoNotifications::FinishTest(bool shown) {
+  if (!test_timeout_ && !test_due_) return;
+  test_due_.reset();
+  test_timeout_.reset();
+  if (!shown) Dismiss(kTestMemo);
+  channel_.InvokeMethod(shown ? "testNotificationShown" : "testNotificationFailed", nullptr);
+}
+
 bool MemoNotifications::Show(const std::string& memo_id) {
   Dismiss(memo_id);
   const UINT notification_id = next_id_++;
@@ -81,7 +153,9 @@ bool MemoNotifications::Show(const std::string& memo_id) {
   data.uFlags = NIF_INFO;
   data.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
   wcscpy_s(data.szInfoTitle, L"Daynote \u5907\u5fd8\u63d0\u9192");
-  wcscpy_s(data.szInfo, L"\u4f60\u6709\u4e00\u6761\u5907\u5fd8\u5230\u671f\u4e86\u3002\u70b9\u51fb\u67e5\u770b\u3002");
+  wcscpy_s(data.szInfo, memo_id == kTestMemo
+      ? L"Daynote \u6d4b\u8bd5\u901a\u77e5\u3002"
+      : L"\u4f60\u6709\u4e00\u6761\u5907\u5fd8\u5230\u671f\u4e86\u3002\u70b9\u51fb\u67e5\u770b\u3002");
   if (Shell_NotifyIconW(NIM_MODIFY, &data)) return true;
 
   Remove(notification_id);
@@ -104,12 +178,22 @@ void MemoNotifications::Remove(UINT notification_id) {
 }
 
 void MemoNotifications::Clear() {
+  KillTimer(window_, kReminderTimer);
+  schedule_.clear();
+  sent_.clear();
+  started_at_.reset();
+  test_due_.reset();
+  test_timeout_.reset();
   while (!memos_.empty()) Remove(memos_.begin()->first);
   opened_memo_.clear();
 }
 
 bool MemoNotifications::HandleMessage(UINT message, WPARAM wparam,
                                       LPARAM lparam) {
+  if (message == WM_TIMER && wparam == kReminderTimer) {
+    CheckDue();
+    return true;
+  }
   if (taskbar_created_ && message == taskbar_created_) {
     memos_.clear();
     return false;
@@ -118,20 +202,25 @@ bool MemoNotifications::HandleMessage(UINT message, WPARAM wparam,
   const auto id = static_cast<UINT>(wparam);
   const auto item = memos_.find(id);
   if (item == memos_.end()) return true;
+  const bool is_test = item->second == kTestMemo;
 
   switch (lparam) {
+    case NIN_BALLOONSHOW:
+      if (is_test) FinishTest(true);
+      break;
     case NIN_BALLOONUSERCLICK:
     case NIN_SELECT:
     case NIN_KEYSELECT:
-      opened_memo_ = item->second;
+      if (!is_test) opened_memo_ = item->second;
       Remove(id);
       if (IsIconic(window_)) ShowWindow(window_, SW_RESTORE);
       SetForegroundWindow(window_);
-      channel_.InvokeMethod("memoOpened", nullptr);
+      if (!is_test) channel_.InvokeMethod("memoOpened", nullptr);
       break;
     case NIN_BALLOONHIDE:
     case NIN_BALLOONTIMEOUT:
       Remove(id);
+      if (is_test) FinishTest(false);
       break;
   }
   return true;

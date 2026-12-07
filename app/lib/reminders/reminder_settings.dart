@@ -48,11 +48,15 @@ class ReminderSettings {
   Future<String?> takeOpenedMemo() =>
       _channel.invokeMethod<String>('takeOpenedMemo');
 
-  Future<void> showMemo(String id) =>
-      _channel.invokeMethod<void>('showMemo', id);
+  Future<void> updateMemoSchedule(Iterable<Memo> memos) =>
+      _channel.invokeMethod<void>('setMemoSchedule', {
+        for (final memo in memos)
+          if (memo.status == 'active' && memo.dueAt != null)
+            memo.id: memo.dueAt!.millisecondsSinceEpoch,
+      });
 
-  Future<void> dismissMemo(String id) =>
-      _channel.invokeMethod<void>('dismissMemo', id);
+  Future<void> testMemoNotification() =>
+      _channel.invokeMethod<void>('testMemoNotification');
 
   Future<void> clearMemos() => _channel.invokeMethod<void>('clearMemos');
 }

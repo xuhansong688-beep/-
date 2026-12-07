@@ -11,7 +11,6 @@ import '../workspace_navigation.dart';
 import 'reminder_settings.dart';
 import 'reminder_timeline.dart';
 import 'time_wheel.dart';
-import 'windows_reminder_schedule.dart';
 
 class MemoPage extends StatefulWidget {
   const MemoPage({super.key});
@@ -32,8 +31,8 @@ class _MemoPageState extends State<MemoPage> {
   final _isIphone = defaultTargetPlatform == TargetPlatform.iOS;
   final _isWindows = defaultTargetPlatform == TargetPlatform.windows;
   late final _settings = ReminderSettings(windows: _isWindows);
-  WindowsReminderSchedule? _windowsSchedule;
   StreamSubscription<void>? _memoChanges;
+  String? _windowsTestStatus;
   DaynoteClient? _client;
   JournalStore? _journalStore;
   WorkspaceTab _selectedTab = WorkspaceTab.reminders;
@@ -107,7 +106,6 @@ class _MemoPageState extends State<MemoPage> {
     if (_isIphone && client != null) await _settings.unregister(client);
     if (_isWindows) {
       _stopWindowsSchedule();
-      _openMemoEvent = false;
       await _updateWindowsNotification(_settings.clearMemos);
       _openMemoEvent = false;
     }
@@ -118,6 +116,7 @@ class _MemoPageState extends State<MemoPage> {
       _journalStore = null;
       _selectedTab = WorkspaceTab.reminders;
       _pushReady = false;
+      _windowsTestStatus = null;
       _error = null;
     });
   }
@@ -149,25 +148,18 @@ class _MemoPageState extends State<MemoPage> {
   }
 
   void _startWindowsSchedule(DaynoteClient client) {
-    final schedule = WindowsReminderSchedule(
-      show: (id) =>
-          unawaited(_updateWindowsNotification(() => _settings.showMemo(id))),
-      dismiss: (id) => unawaited(
-        _updateWindowsNotification(() => _settings.dismissMemo(id)),
+    void update() => unawaited(
+      _updateWindowsNotification(
+        () => _settings.updateMemoSchedule(client.memos),
       ),
     );
-    _windowsSchedule = schedule;
-    _memoChanges = client.memoChanges.listen(
-      (_) => schedule.update(client.memos),
-    );
-    schedule.update(client.memos);
+    _memoChanges = client.memoChanges.listen((_) => update());
+    update();
   }
 
   void _stopWindowsSchedule() {
     unawaited(_memoChanges?.cancel());
     _memoChanges = null;
-    _windowsSchedule?.dispose();
-    _windowsSchedule = null;
   }
 
   Future<void> _updateWindowsNotification(
@@ -176,7 +168,7 @@ class _MemoPageState extends State<MemoPage> {
     try {
       await action();
     } on PlatformException {
-      if (mounted && _windowsSchedule != null) {
+      if (mounted && _client != null) {
         setState(() => _error = 'Windows 提醒未能发送，请检查系统通知设置。');
       }
     }
@@ -199,6 +191,17 @@ class _MemoPageState extends State<MemoPage> {
 
   void _onPushEvent(String event) {
     if (!mounted) return;
+    if (_isWindows && _client != null) {
+      final status = switch (event) {
+        'testNotificationShown' => 'Windows 已报告弹出测试通知。',
+        'testNotificationFailed' => 'Windows 没有确认弹出测试通知。请检查通知和勿扰设置。',
+        _ => null,
+      };
+      if (status != null) setState(() => _windowsTestStatus = status);
+      if (event == 'memoNotificationFailed') {
+        setState(() => _error = 'Windows 未能接收一条到期通知。可以用「测试通知」检查。');
+      }
+    }
     if (event == 'registrationChanged') _pushEvent = true;
     if (event == 'memoOpened') _openMemoEvent = true;
     if (event == 'registrationFailed' && _client != null) {
@@ -367,7 +370,18 @@ class _MemoPageState extends State<MemoPage> {
     onDelete: (memo) => _confirmDelete(client, memo),
     onToggle: _setCompleted,
     controls: [
-      if (_isWindows) const Text('保持 Daynote 运行即可接收 Windows 提醒'),
+      if (_isWindows) ...[
+        TextButton(
+          onPressed: _busy
+              ? null
+              : () => _run(() async {
+                  setState(() => _windowsTestStatus = '5 秒后发送测试通知，可以先最小化窗口。');
+                  await _settings.testMemoNotification();
+                }),
+          child: const Text('测试通知'),
+        ),
+        if (_windowsTestStatus case final status?) Text(status),
+      ],
       if (_isIphone && !_pushReady)
         TextButton(
           onPressed: _busy ? null : () => _run(() => _enablePush(prompt: true)),
