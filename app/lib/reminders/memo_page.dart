@@ -8,6 +8,7 @@ import '../journal/journal_page.dart';
 import '../sync/api.dart';
 import '../sync/offline_queue.dart';
 import '../workspace_navigation.dart';
+import 'journal_reminder_dialog.dart';
 import 'reminder_settings.dart';
 import 'reminder_timeline.dart';
 import 'time_wheel.dart';
@@ -40,6 +41,8 @@ class _MemoPageState extends State<MemoPage> {
   bool _pushReady = false;
   bool _pushEvent = false;
   bool _openMemoEvent = false;
+  bool _openJournalEvent = false;
+  int _openTodayRequest = 0;
   String? _error;
 
   @override
@@ -94,7 +97,11 @@ class _MemoPageState extends State<MemoPage> {
     }
     _password.clear();
     setState(() => _client = client);
-    if (_isWindows) _startWindowsSchedule(client);
+    if (_isWindows) {
+      _startWindowsSchedule(client);
+      setState(() => _journalStore = _createJournalStore(client));
+      await _applyJournalReminderPreference(_journalStore!.journalReminder);
+    }
     if (_isIphone) {
       await _enablePush(prompt: false);
       _openMemoEvent = true;
@@ -108,6 +115,7 @@ class _MemoPageState extends State<MemoPage> {
       _stopWindowsSchedule();
       await _updateWindowsNotification(_settings.clearMemos);
       _openMemoEvent = false;
+      _openJournalEvent = false;
     }
     client?.close();
     if (!mounted) return;
@@ -139,6 +147,34 @@ class _MemoPageState extends State<MemoPage> {
     }
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _selectedTab = tab);
+  }
+
+  Future<void> _editJournalReminder() async {
+    final client = _client;
+    if (client == null) return;
+    final store = _journalStore ?? _createJournalStore(client);
+    if (_journalStore == null) setState(() => _journalStore = store);
+    final preference = await showDialog<JournalReminderPreference>(
+      context: context,
+      builder: (_) => JournalReminderDialog(store.journalReminder),
+    );
+    if (!mounted || preference == null || _client != client) return;
+    store.setJournalReminder(preference);
+    await _applyJournalReminderPreference(preference);
+  }
+
+  Future<void> _applyJournalReminderPreference(
+    JournalReminderPreference preference,
+  ) => _updateWindowsNotification(
+    () => _settings.setJournalReminder(
+      preference.enabled ? preference.minutes : null,
+    ),
+  );
+
+  void _onJournalFinished(String day) {
+    if (day == DateTime.now().toIso8601String().split('T').first) {
+      unawaited(_updateWindowsNotification(_settings.dismissJournalReminder));
+    }
   }
 
   void _setCompleted(Memo memo, bool completed) {
@@ -189,9 +225,20 @@ class _MemoPageState extends State<MemoPage> {
     }
   }
 
-  void _onPushEvent(String event) {
+  void _onPushEvent(String event, Object? arguments) {
     if (!mounted) return;
     if (_isWindows && _client != null) {
+      if (event == 'journalDue' &&
+          _memoChanges != null &&
+          arguments is String &&
+          _journalStore?.claimJournalReminder(arguments) == true) {
+        unawaited(
+          _updateWindowsNotification(
+            () => _settings.showJournalReminder(arguments),
+          ),
+        );
+      }
+      if (event == 'journalOpened') _openJournalEvent = true;
       final status = switch (event) {
         'testNotificationShown' => 'Windows 已报告弹出测试通知。',
         'testNotificationFailed' => 'Windows 没有确认弹出测试通知。请检查通知和勿扰设置。',
@@ -212,9 +259,22 @@ class _MemoPageState extends State<MemoPage> {
 
   void _drainPushEvents() {
     final client = _client;
-    if (client == null || _busy || (!_pushEvent && !_openMemoEvent)) return;
+    if (client == null ||
+        _busy ||
+        (!_pushEvent && !_openMemoEvent && !_openJournalEvent)) {
+      return;
+    }
     unawaited(
       _run(() async {
+        if (_openJournalEvent) {
+          _openJournalEvent = false;
+          _journalStore ??= _createJournalStore(client);
+          FocusManager.instance.primaryFocus?.unfocus();
+          setState(() {
+            _selectedTab = WorkspaceTab.journal;
+            _openTodayRequest++;
+          });
+        }
         if (_pushEvent) {
           _pushEvent = false;
           final registered = await _settings.registerIfReady(client);
@@ -261,6 +321,12 @@ class _MemoPageState extends State<MemoPage> {
       appBar: AppBar(
         title: const Text('日记与备忘'),
         actions: [
+          if (_isWindows && client != null)
+            IconButton(
+              tooltip: '日记提醒设置',
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: _busy ? null : () => _run(_editJournalReminder),
+            ),
           if (client != null)
             IconButton(
               tooltip: '同步提醒',
@@ -294,6 +360,10 @@ class _MemoPageState extends State<MemoPage> {
                               store: _journalStore!,
                               client: client,
                               embedded: true,
+                              openTodayRequest: _openTodayRequest,
+                              onFinished: _isWindows
+                                  ? _onJournalFinished
+                                  : null,
                               showReminders: true,
                               reminders: client.memos,
                               onToggleReminder: _busy || client.hasPendingEdit

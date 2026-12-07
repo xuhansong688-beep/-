@@ -23,6 +23,7 @@ class MemoNotifications {
  private:
   void SetSchedule(std::map<std::string, int64_t> schedule);
   void CheckDue();
+  int64_t CheckJournalReminder(int64_t now);
   void FinishTest(bool shown);
   bool Show(const std::string& memo_id);
   void Dismiss(const std::string& memo_id);
@@ -39,6 +40,8 @@ class MemoNotifications {
   std::optional<int64_t> started_at_;
   std::optional<int64_t> test_due_;
   std::optional<int64_t> test_timeout_;
+  std::optional<int> journal_minutes_;
+  std::string journal_attempt_day_;
   std::string opened_memo_;
   flutter::MethodChannel<flutter::EncodableValue> channel_;
 };

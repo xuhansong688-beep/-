@@ -14,6 +14,8 @@ class JournalPage extends StatefulWidget {
     this.onToggleReminder,
     this.showReminders = false,
     this.embedded = false,
+    this.openTodayRequest = 0,
+    this.onFinished,
     super.key,
   });
 
@@ -23,6 +25,8 @@ class JournalPage extends StatefulWidget {
   final void Function(Memo, bool)? onToggleReminder;
   final bool showReminders;
   final bool embedded;
+  final int openTodayRequest;
+  final ValueChanged<String>? onFinished;
 
   @override
   State<JournalPage> createState() => _JournalPageState();
@@ -42,6 +46,14 @@ class _JournalPageState extends State<JournalPage> {
     super.initState();
     _editor = TextEditingController(text: widget.store.entry(_day)?.text);
     if (widget.client != null) unawaited(_sync());
+  }
+
+  @override
+  void didUpdateWidget(covariant JournalPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.openTodayRequest != oldWidget.openTodayRequest) {
+      _showDate(DateTime.now());
+    }
   }
 
   @override
@@ -90,10 +102,12 @@ class _JournalPageState extends State<JournalPage> {
       confirmText: '确定',
     );
     if (!mounted || date == null) return;
-    setState(() {
-      _date = date;
-      _editor.text = widget.store.entry(_day)?.text ?? '';
-    });
+    setState(() => _showDate(date));
+  }
+
+  void _showDate(DateTime date) {
+    _date = DateUtils.dateOnly(date);
+    _editor.text = widget.store.entry(_day)?.text ?? '';
   }
 
   Future<void> _finish() async {
@@ -103,6 +117,7 @@ class _JournalPageState extends State<JournalPage> {
       widget.store.save(day, _editor.text, finished: true);
       if (client == null) _error = '日记已保存到本机，联网登录后可以打开复盘。';
     });
+    widget.onFinished?.call(day);
     if (client == null) return;
     await _sync();
     if (!mounted) return;

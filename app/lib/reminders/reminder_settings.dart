@@ -10,12 +10,12 @@ class ReminderSettings {
 
   final MethodChannel _channel;
 
-  void listen(void Function(String)? handler) {
+  void listen(void Function(String, Object?)? handler) {
     _channel.setMethodCallHandler(
       handler == null
           ? null
           : (call) async {
-              handler(call.method);
+              handler(call.method, call.arguments);
             },
     );
   }
@@ -57,6 +57,15 @@ class ReminderSettings {
 
   Future<void> testMemoNotification() =>
       _channel.invokeMethod<void>('testMemoNotification');
+
+  Future<void> setJournalReminder(int? minutes) =>
+      _channel.invokeMethod<void>('setJournalReminder', minutes);
+
+  Future<void> showJournalReminder(String day) =>
+      _channel.invokeMethod<void>('showJournalReminder', day);
+
+  Future<void> dismissJournalReminder() =>
+      _channel.invokeMethod<void>('dismissJournalReminder');
 
   Future<void> clearMemos() => _channel.invokeMethod<void>('clearMemos');
 }

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 
+typedef JournalReminderPreference = ({bool enabled, int minutes});
+
 class JournalEntry {
   const JournalEntry(
     this.day,
@@ -51,6 +53,11 @@ class JournalStore {
       );
       CREATE TABLE IF NOT EXISTS sync_state (id INTEGER PRIMARY KEY CHECK (id = 1), cursor INTEGER NOT NULL);
       INSERT OR IGNORE INTO sync_state (id, cursor) VALUES (1, 0);
+      CREATE TABLE IF NOT EXISTS journal_reminder_preference (
+        id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL,
+        minutes INTEGER NOT NULL CHECK (minutes BETWEEN 0 AND 1439)
+      );
+      CREATE TABLE IF NOT EXISTS journal_reminded_days (day TEXT PRIMARY KEY);
     ''');
   }
 
@@ -81,6 +88,37 @@ class JournalStore {
   JournalEntry? entry(String day) {
     final rows = _db.select('SELECT * FROM entries WHERE day = ?', [day]);
     return rows.isEmpty ? null : _fromRow(rows.single);
+  }
+
+  JournalReminderPreference get journalReminder {
+    final rows = _db.select(
+      'SELECT enabled, minutes FROM journal_reminder_preference WHERE id = 1',
+    );
+    if (rows.isEmpty) return (enabled: false, minutes: 21 * 60);
+    final row = rows.single;
+    return (enabled: row['enabled'] == 1, minutes: row['minutes'] as int);
+  }
+
+  void setJournalReminder(JournalReminderPreference preference) {
+    _db.execute(
+      '''
+      INSERT INTO journal_reminder_preference VALUES (1, ?, ?)
+      ON CONFLICT (id) DO UPDATE SET enabled = excluded.enabled, minutes = excluded.minutes
+    ''',
+      [preference.enabled ? 1 : 0, preference.minutes],
+    );
+  }
+
+  bool claimJournalReminder(String day) {
+    _db.execute(
+      '''
+      INSERT OR IGNORE INTO journal_reminded_days (day)
+      SELECT ? WHERE EXISTS (SELECT 1 FROM journal_reminder_preference WHERE id = 1 AND enabled = 1)
+        AND NOT EXISTS (SELECT 1 FROM entries WHERE day = ? AND finished = 1)
+    ''',
+      [day, day],
+    );
+    return _db.updatedRows == 1;
   }
 
   List<Map<String, Object?>> get pending => [

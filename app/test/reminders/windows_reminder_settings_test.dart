@@ -26,13 +26,22 @@ void main() {
       Memo('cancelled', 2, 'title', time, 'UTC', status: 'cancelled'),
     ]);
     await settings.testMemoNotification();
+    await settings.setJournalReminder(21 * 60);
+    await settings.showJournalReminder('2026-12-07');
+    await settings.setJournalReminder(null);
     await settings.clearMemos();
 
     expect(calls.map((call) => call.method), [
       'setMemoSchedule',
       'testMemoNotification',
+      'setJournalReminder',
+      'showJournalReminder',
+      'setJournalReminder',
       'clearMemos',
     ]);
     expect(calls.first.arguments, {'active': time.millisecondsSinceEpoch});
+    expect(calls[2].arguments, 21 * 60);
+    expect(calls[3].arguments, '2026-12-07');
+    expect(calls[4].arguments, isNull);
   });
 }

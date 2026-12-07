@@ -7,6 +7,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  test(
+    'daily reminder preference and one reminder per day survive reopening',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'daynote-journal-reminder-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/journal.sqlite';
+      final store = JournalStore(path);
+      expect(store.journalReminder.enabled, isFalse);
+      expect(store.claimJournalReminder('2026-12-07'), isFalse);
+      const preference = (enabled: true, minutes: 20 * 60 + 15);
+      store.setJournalReminder(preference);
+      store.save('2026-12-07', '写完了', finished: true);
+      expect(store.claimJournalReminder('2026-12-07'), isFalse);
+      store.save('2026-12-08', '草稿', finished: false);
+      expect(store.claimJournalReminder('2026-12-08'), isTrue);
+      store.close();
+
+      final reopened = JournalStore(path);
+      addTearDown(reopened.close);
+      expect(reopened.journalReminder, preference);
+      expect(reopened.claimJournalReminder('2026-12-08'), isFalse);
+      expect(reopened.claimJournalReminder('2026-12-09'), isTrue);
+    },
+  );
   testWidgets('the daily checklist toggles the underlying reminder', (
     tester,
   ) async {
@@ -77,6 +103,39 @@ void main() {
     await tester.tap(find.text('写完了'));
     await tester.pump();
     expect(store.entry(day)?.finished, true);
+  });
+
+  testWidgets('a reminder opens today and restores its draft', (tester) async {
+    final store = JournalStore.memory();
+    final today = DateTime.now();
+    final otherDay = DateTime(today.year, today.month, today.day - 1);
+    store.save(
+      today.toIso8601String().split('T').first,
+      '今天的草稿',
+      finished: false,
+    );
+    store.save(
+      otherDay.toIso8601String().split('T').first,
+      '昨天的日记',
+      finished: true,
+    );
+    Widget page(int request) => MaterialApp(
+      home: JournalPage(store: store, openTodayRequest: request),
+    );
+    final editor = find.widgetWithText(TextField, '日记正文');
+    await tester.pumpWidget(page(0));
+    await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+    await tester.pumpAndSettle();
+    if (otherDay.month != today.month) {
+      await tester.tap(find.byTooltip('Previous month'));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('${otherDay.day}'));
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(editor).controller?.text, '昨天的日记');
+    await tester.pumpWidget(page(1));
+    expect(tester.widget<TextField>(editor).controller?.text, '今天的草稿');
   });
 
   test('offline drafts and their pending upload survive reopening', () async {
